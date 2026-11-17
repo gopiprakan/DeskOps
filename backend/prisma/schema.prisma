@@ -56,6 +56,7 @@ model User {
   technician      TechnicianProfile?
   createdTickets  Ticket[]           @relation("TicketCreator")
   assignedTickets Ticket[]           @relation("TicketAssignee")
+  ticketEvents    TicketEvent[]      @relation("TicketEventActor")
 
   @@unique([organisationId, email])
   @@unique([organisationId, id])
@@ -154,8 +155,29 @@ model Ticket {
   createdBy  User  @relation("TicketCreator", fields: [organisationId, createdById], references: [organisationId, id])
   assignedTo User? @relation("TicketAssignee", fields: [organisationId, assignedToId], references: [organisationId, id])
 
+  events TicketEvent[]
+
   @@unique([organisationId, id])
   @@index([organisationId, status])
   @@index([organisationId, assignedToId])
   @@index([organisationId, createdAt])
+}
+
+model TicketEvent {
+  id             String @id @default(cuid())
+  organisationId String
+  ticketId       String
+  actorId        String
+
+  fromStatus TicketStatus?
+  toStatus   TicketStatus
+  note       String?
+
+  createdAt DateTime @default(now())
+
+  ticket Ticket @relation(fields: [organisationId, ticketId], references: [organisationId, id])
+  actor  User   @relation("TicketEventActor", fields: [organisationId, actorId], references: [organisationId, id])
+
+  @@index([organisationId, ticketId, createdAt])
+  @@index([organisationId, actorId])
 }
