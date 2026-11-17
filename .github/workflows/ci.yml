@@ -45,5 +45,56 @@ jobs:
             exit 1
           fi
 
-# This is foundation CI only. Add frontend/backend install, lint, typecheck,
-# unit, API and Playwright jobs after their package manifests and tests exist.
+  backend-checks:
+    name: Backend build and tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: deskops
+          POSTGRES_PASSWORD: deskops_dev
+          POSTGRES_DB: deskops
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        env:
+          DATABASE_URL: "postgresql://deskops:deskops_dev@localhost:5432/deskops?schema=public"
+        run: npx prisma generate
+
+      - name: Run Prisma migrations
+        env:
+          DATABASE_URL: "postgresql://deskops:deskops_dev@localhost:5432/deskops?schema=public"
+        run: npx prisma migrate deploy
+
+      - name: Typecheck and build
+        run: npm run build
+
+      - name: Run tests
+        env:
+          DATABASE_URL: "postgresql://deskops:deskops_dev@localhost:5432/deskops?schema=public"
+        run: npm test
