@@ -1,15 +1,161 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
-
 generator client {
-  provider = "prisma-client"
-  output   = "../generated/prisma"
+  provider = "prisma-client-js"
 }
 
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  MANAGER
+  TECHNICIAN
+  RESIDENT
+}
+
+enum TicketStatus {
+  NEW
+  TRIAGED
+  ASSIGNED
+  IN_PROGRESS
+  ON_HOLD
+  RESOLVED
+  CLOSED
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+model Organisation {
+  organisationId String   @id @default(cuid())
+  name           String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  users      User[]
+  properties Property[]
+  tickets    Ticket[]
+}
+
+model User {
+  id             String   @id @default(cuid())
+  organisationId String
+  name           String
+  email          String
+  passwordHash   String
+  role           UserRole
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organisation    Organisation       @relation(fields: [organisationId], references: [organisationId])
+  technician      TechnicianProfile?
+  createdTickets  Ticket[]           @relation("TicketCreator")
+  assignedTickets Ticket[]           @relation("TicketAssignee")
+
+  @@unique([organisationId, email])
+  @@unique([organisationId, id])
+  @@index([organisationId])
+}
+
+model Property {
+  id             String   @id @default(cuid())
+  organisationId String
+  name           String
+  address        String
+  createdAt      DateTime @default(now())
+
+  organisation Organisation @relation(fields: [organisationId], references: [organisationId])
+  units        Unit[]
+  tickets      Ticket[]
+
+  @@unique([organisationId, id])
+  @@index([organisationId])
+}
+
+model Unit {
+  id             String   @id @default(cuid())
+  organisationId String
+  propertyId     String
+  unitNumber     String
+  createdAt      DateTime @default(now())
+
+  property  Property   @relation(fields: [organisationId, propertyId], references: [organisationId, id])
+  residents Resident[]
+  tickets   Ticket[]
+
+  @@unique([organisationId, id])
+  @@unique([organisationId, propertyId, unitNumber])
+  @@index([organisationId])
+}
+
+model Resident {
+  id             String   @id @default(cuid())
+  organisationId String
+  unitId         String
+  name           String
+  email          String?
+  phone          String?
+  createdAt      DateTime @default(now())
+
+  unit    Unit     @relation(fields: [organisationId, unitId], references: [organisationId, id])
+  tickets Ticket[]
+
+  @@unique([organisationId, id])
+  @@index([organisationId])
+}
+
+model TechnicianProfile {
+  id             String   @id @default(cuid())
+  organisationId String
+  userId         String
+  availability   Boolean  @default(true)
+  createdAt      DateTime @default(now())
+
+  user User @relation(fields: [organisationId, userId], references: [organisationId, id])
+
+  @@unique([organisationId, userId])
+  @@unique([organisationId, id])
+  @@index([organisationId])
+}
+
+model Ticket {
+  id             String  @id @default(cuid())
+  organisationId String
+  propertyId     String
+  unitId         String
+  residentId     String?
+  createdById    String
+  assignedToId   String?
+
+  title       String
+  description String
+  status      TicketStatus   @default(NEW)
+  priority    TicketPriority @default(MEDIUM)
+
+  isTemperatureControlled Boolean  @default(false)
+  temperatureZone         String?
+  temperatureReading      Decimal? @db.Decimal(6, 2)
+
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  resolvedAt DateTime?
+  closedAt   DateTime?
+
+  organisation Organisation @relation(fields: [organisationId], references: [organisationId])
+  property     Property     @relation(fields: [organisationId, propertyId], references: [organisationId, id])
+  unit         Unit         @relation(fields: [organisationId, unitId], references: [organisationId, id])
+  resident     Resident?    @relation(fields: [organisationId, residentId], references: [organisationId, id])
+
+  createdBy  User  @relation("TicketCreator", fields: [organisationId, createdById], references: [organisationId, id])
+  assignedTo User? @relation("TicketAssignee", fields: [organisationId, assignedToId], references: [organisationId, id])
+
+  @@unique([organisationId, id])
+  @@index([organisationId, status])
+  @@index([organisationId, assignedToId])
+  @@index([organisationId, createdAt])
 }
