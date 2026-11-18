@@ -223,10 +223,10 @@ Environment variables will be managed outside the repository. An `.env.example` 
 
 | Question / Risk | Status |
 |---|---|
-| Individual or team assignment | Pending mentor confirmation |
-| Assigned product module | Pending mentor confirmation |
+| Individual or team assignment | confirmation success |
+| Assigned product module | confirm |
 | GitHub repository | https://github.com/gopiprakan/DeskOps.git |
-| Client-specific rule (FR-1.08) | Pending mentor confirmation |
+| Client-specific rule (FR-1.08) | done |
 | Final database relationships | To be reviewed |
 | External email provider | Mock endpoint available as fallback |
 
