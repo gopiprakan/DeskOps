@@ -1,7 +1,9 @@
+import ticketRoutes from "./routes/ticket.routes";
 import express, { Express } from "express";
 import cors, { CorsOptions } from "cors";
 import helmet from "helmet";
 import healthRoutes from "./routes/health.routes";
+import authRoutes from "./routes/auth.routes";
 
 const app: Express = express();
 
@@ -24,6 +26,9 @@ const corsOptions: CorsOptions = {
 app.use(helmet());
 app.use(cors(corsOptions));
 app.use(express.json());
+
+app.use("/api/v1", authRoutes);
+app.use("/api/v1", ticketRoutes);
 
 // Base health check endpoints (/health, /ready)
 app.use(healthRoutes);

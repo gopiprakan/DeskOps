@@ -1,16 +1,15 @@
+
 {
   "name": "backend",
   "version": "1.0.0",
-  "description": "The Phase 1 API will be implemented here using Node.js 22, TypeScript and Express or NestJS. The framework choice must be recorded in the technical design/ADR before implementation.",
+  "description": "DeskOps Phase 1 API",
   "main": "index.js",
   "scripts": {
     "build": "tsc",
     "test": "vitest run src",
-    "bootstrap:admin": "tsx src/scripts/bootstrap-admin.ts"
+    "bootstrap:admin": "tsx src/scripts/bootstrap-admin.ts",
+    "dev": "tsx watch src/index.ts"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
   "dependencies": {
     "@prisma/client": "^6.19.3",
     "bcryptjs": "^3.0.3",
@@ -35,3 +34,4 @@
     "vitest": "^5.1.0"
   }
 }
+
