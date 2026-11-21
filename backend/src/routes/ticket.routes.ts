@@ -1,6 +1,6 @@
 
 import { Router, Request, Response } from "express";
-import { TicketPriority, TicketStatus } from "@prisma/client";
+import { TicketPriority, TicketStatus, UserRole } from "@prisma/client";
 import { prisma } from "../config/prisma";
 import { authenticate } from "../middleware/auth.middleware";
 
@@ -146,7 +146,60 @@ router.post(
   }
 );
 
-export default router;
+router.get(
+  "/tickets",
+  authenticate,
+  async (req: Request, res: Response) => {
+    try {
+      const auth = res.locals.auth;
+      const status = req.query.status;
+
+      if (
+        status !== undefined &&
+        (typeof status !== "string" ||
+          !Object.values(TicketStatus).includes(status as TicketStatus))
+      ) {
+        res.status(400).json({ message: "Invalid ticket status" });
+        return;
+      }
+
+      const tickets = await prisma.ticket.findMany({
+        where: {
+          organisationId: auth.organisationId,
+          ...(typeof status === "string"
+            ? { status: status as TicketStatus }
+            : {}),
+        },
+        orderBy: {
+          createdAt: "desc",
+        },
+        include: {
+          property: {
+            select: { id: true, name: true },
+          },
+          unit: {
+            select: { id: true, unitNumber: true },
+          },
+          resident: {
+            select: { id: true, name: true },
+          },
+          assignedTo: {
+            select: { id: true, name: true },
+          },
+        },
+      });
+
+      res.status(200).json({
+        message: "Tickets retrieved successfully",
+        count: tickets.length,
+        tickets,
+      });
+    } catch (error) {
+      console.error("Ticket listing error:", error);
+      res.status(500).json({ message: "Ticket listing failed" });
+    }
+  }
+);
 
 const allowedTransitions: Record<TicketStatus, TicketStatus[]> = {
   NEW: [TicketStatus.TRIAGED],
@@ -159,67 +212,70 @@ const allowedTransitions: Record<TicketStatus, TicketStatus[]> = {
 };
 
 router.patch(
-  "/tickets/:id/status",
+  "/tickets/:id/assign",
   authenticate,
   async (req: Request, res: Response) => {
     try {
       const auth = res.locals.auth;
       const ticketId = req.params.id;
+      const { technicianId } = req.body;
 
-if (typeof ticketId !== "string" || !ticketId.trim()) {
-  res.status(400).json({ message: "Invalid ticket ID" });
-  return;
-}
-      const { status, note } = req.body;
-
-      if (
-        typeof status !== "string" ||
-        !Object.values(TicketStatus).includes(status as TicketStatus)
-      ) {
-        res.status(400).json({ message: "Invalid ticket status" });
+      if (typeof ticketId !== "string" || !ticketId.trim()) {
+        res.status(400).json({ message: "Invalid ticket ID" });
         return;
       }
 
-      if (note !== undefined && typeof note !== "string") {
-        res.status(400).json({ message: "Invalid status note" });
+      if (typeof technicianId !== "string" || !technicianId.trim()) {
+        res.status(400).json({ message: "Technician ID is required" });
         return;
       }
-
-      const nextStatus = status as TicketStatus;
 
       const result = await prisma.$transaction(async (tx) => {
-        const existing = await tx.ticket.findFirst({
+        const ticket = await tx.ticket.findFirst({
           where: {
             id: ticketId,
             organisationId: auth.organisationId,
           },
         });
 
-        if (!existing) {
+        if (!ticket) {
           return { type: "NOT_FOUND" as const };
         }
 
-        if (!allowedTransitions[existing.status].includes(nextStatus)) {
-          return {
-            type: "INVALID_TRANSITION" as const,
-            currentStatus: existing.status,
-          };
+        if (ticket.status !== TicketStatus.TRIAGED) {
+          return { type: "INVALID_STATUS" as const };
+        }
+
+        const technician = await tx.technicianProfile.findFirst({
+          where: {
+            userId: technicianId,
+            organisationId: auth.organisationId,
+            availability: true,
+            user: {
+              role: UserRole.TECHNICIAN,
+            },
+          },
+          include: {
+            user: {
+              select: { id: true, name: true },
+            },
+          },
+        });
+
+        if (!technician) {
+          return { type: "TECHNICIAN_NOT_FOUND" as const };
         }
 
         const update = await tx.ticket.updateMany({
           where: {
             id: ticketId,
             organisationId: auth.organisationId,
-            status: existing.status,
+            status: TicketStatus.TRIAGED,
+            assignedToId: null,
           },
           data: {
-            status: nextStatus,
-            ...(nextStatus === TicketStatus.RESOLVED
-              ? { resolvedAt: new Date() }
-              : {}),
-            ...(nextStatus === TicketStatus.CLOSED
-              ? { closedAt: new Date() }
-              : {}),
+            assignedToId: technician.userId,
+            status: TicketStatus.ASSIGNED,
           },
         });
 
@@ -232,20 +288,16 @@ if (typeof ticketId !== "string" || !ticketId.trim()) {
             organisationId: auth.organisationId,
             ticketId,
             actorId: auth.userId,
-            fromStatus: existing.status,
-            toStatus: nextStatus,
-            note: note?.trim() || `Status changed to ${nextStatus}`,
+            fromStatus: TicketStatus.TRIAGED,
+            toStatus: TicketStatus.ASSIGNED,
+            note: `Ticket assigned to ${technician.user.name}`,
           },
         });
 
-        const updatedTicket = await tx.ticket.findFirst({
-          where: {
-            id: ticketId,
-            organisationId: auth.organisationId,
-          },
-        });
-
-        return { type: "SUCCESS" as const, ticket: updatedTicket };
+        return {
+          type: "SUCCESS" as const,
+          technician: technician.user,
+        };
       });
 
       if (result.type === "NOT_FOUND") {
@@ -253,32 +305,38 @@ if (typeof ticketId !== "string" || !ticketId.trim()) {
         return;
       }
 
-      if (result.type === "INVALID_TRANSITION") {
+      if (result.type === "INVALID_STATUS") {
         res.status(400).json({
-          message: "This status transition is not allowed",
-          currentStatus: result.currentStatus,
-          requestedStatus: nextStatus,
+          message: "Ticket must be TRIAGED before assignment",
+        });
+        return;
+      }
+
+      if (result.type === "TECHNICIAN_NOT_FOUND") {
+        res.status(404).json({
+          message: "Available technician not found",
         });
         return;
       }
 
       if (result.type === "CONFLICT") {
         res.status(409).json({
-          message: "Ticket status was changed by another request. Please retry.",
+          message: "Ticket was already assigned or changed. Please retry.",
         });
         return;
       }
 
       res.status(200).json({
-        message: "Ticket status updated successfully",
-        ticket: result.ticket,
+        message: "Technician assigned successfully",
+        technician: result.technician,
       });
     } catch (error) {
-      console.error("Ticket status update error:", error);
+      console.error("Technician assignment error:", error);
       res.status(500).json({
-        message: "Ticket status update failed",
+        message: "Technician assignment failed",
       });
     }
   }
 );
 
+export default router;
