@@ -104,29 +104,40 @@ docker compose ps
 
 The initial compose file is intended only for local development. Do not use its development credentials in staging or production.
 
+
 ## Current implementation status
 
-The repository currently contains the technical design document. Frontend, backend, database schema, CI and deployment must be implemented and verified incrementally. Do not treat planned components as completed features.
+### Completed and verified
+- Backend setup with Express and TypeScript.
+- PostgreSQL database and Prisma schema.
+- Initial database migration.
+- Admin authentication using JWT.
+- Organisation-scoped ticket creation.
+- Ticket listing with status filtering.
+- Ticket status transition API.
+- Ticket event history.
+- Technician profile creation.
+- Technician assignment API with availability and organisation checks.
 
-## Engineering practices
+### In progress
+- Automated ticket API tests.
+- Concurrent assignment testing.
+- Tenant isolation testing.
+- Complete ticket lifecycle and reopening.
+- Public and internal comments.
+- Temperature-controlled ticket closure validation.
 
-- Use small, understandable commits with Conventional Commit messages.
-- Use feature branches and pull requests; do not bypass repository protections.
-- Run tests before opening a pull request.
-- Make database changes through Prisma migrations.
-- Never commit `.env`, credentials, tokens or secrets.
-- Commit `.env.example` with safe placeholder values.
-- Use labelled sample data only; never use production data in development.
-- Record significant architecture decisions in `docs/adr/`.
-- Explain and understand every change before committing it.
+### Pending
+- React frontend and dashboard.
+- File attachments and thumbnails.
+- Email-to-ticket integration.
+- Real-time updates with Socket.io.
+- Duplicate ticket merging (CR-1).
+- Redis and BullMQ jobs.
+- Production deployment and acceptance testing.
 
-## Phase 1 acceptance focus
+Features are marked complete only after implementation and verification.
 
-- Tenant isolation: organisation A cannot retrieve organisation B's records; return 404.
-- Assignment safety: 20 concurrent assignment requests result in exactly one assignment.
-- Full ticket lifecycle works in production.
-- CR-1 duplicate ticket merge is implemented and demonstrated.
-- The assigned client-specific rule is implemented and covered by an automated test.
 
 ## Documentation
 
