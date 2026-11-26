@@ -203,7 +203,8 @@ router.get(
 
 const allowedTransitions: Record<TicketStatus, TicketStatus[]> = {
   NEW: [TicketStatus.TRIAGED],
-  TRIAGED: [TicketStatus.ASSIGNED],
+  // Assignment must go through the assignment endpoint so a technician is set.
+  TRIAGED: [],
   ASSIGNED: [TicketStatus.IN_PROGRESS],
   IN_PROGRESS: [TicketStatus.ON_HOLD, TicketStatus.RESOLVED],
   ON_HOLD: [TicketStatus.IN_PROGRESS],
@@ -339,4 +340,98 @@ router.patch(
   }
 );
 
+
+router.patch(
+  "/tickets/:id/status",
+  authenticate,
+  async (req: Request, res: Response) => {
+    try {
+      const auth = res.locals.auth;
+      const ticketId = req.params.id;
+      const { status, note } = req.body;
+
+      if (typeof ticketId !== "string" || !ticketId.trim()) {
+        res.status(400).json({ message: "Invalid ticket ID" });
+        return;
+      }
+
+      if (
+        typeof status !== "string" ||
+        !Object.values(TicketStatus).includes(status as TicketStatus)
+      ) {
+        res.status(400).json({ message: "Invalid ticket status" });
+        return;
+      }
+
+      if (note !== undefined && typeof note !== "string") {
+        res.status(400).json({ message: "Invalid status note" });
+        return;
+      }
+
+      const result = await prisma.$transaction(async (tx) => {
+        const ticket = await tx.ticket.findFirst({
+          where: { id: ticketId, organisationId: auth.organisationId },
+        });
+
+        if (!ticket) {
+          return { type: "NOT_FOUND" as const };
+        }
+
+        const nextStatus = status as TicketStatus;
+        if (!allowedTransitions[ticket.status].includes(nextStatus)) {
+          return { type: "INVALID_TRANSITION" as const };
+        }
+
+        const update = await tx.ticket.updateMany({
+          where: {
+            id: ticketId,
+            organisationId: auth.organisationId,
+            status: ticket.status,
+          },
+          data: { status: nextStatus },
+        });
+
+        if (update.count !== 1) {
+          return { type: "CONFLICT" as const };
+        }
+
+        await tx.ticketEvent.create({
+          data: {
+            organisationId: auth.organisationId,
+            ticketId,
+            actorId: auth.userId,
+            fromStatus: ticket.status,
+            toStatus: nextStatus,
+            note: note?.trim() || "Ticket status updated",
+          },
+        });
+
+        return { type: "SUCCESS" as const };
+      });
+
+      if (result.type === "NOT_FOUND") {
+        res.status(404).json({ message: "Ticket not found" });
+        return;
+      }
+
+      if (result.type === "INVALID_TRANSITION") {
+        res.status(400).json({ message: "Invalid ticket status transition" });
+        return;
+      }
+
+      if (result.type === "CONFLICT") {
+        res.status(409).json({ message: "Ticket status changed. Please retry." });
+        return;
+      }
+
+      res.status(200).json({
+        message: "Ticket status updated successfully",
+        status: status,
+      });
+    } catch (error) {
+      console.error("Ticket status update error:", error);
+      res.status(500).json({ message: "Ticket status update failed" });
+    }
+  }
+);
 export default router;
