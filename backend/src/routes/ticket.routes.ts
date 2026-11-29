@@ -2,13 +2,14 @@
 import { Router, Request, Response } from "express";
 import { TicketPriority, TicketStatus, UserRole } from "@prisma/client";
 import { prisma } from "../config/prisma";
-import { authenticate } from "../middleware/auth.middleware";
+import { authenticate, requireRole } from "../middleware/auth.middleware";
 
 const router = Router();
 
 router.post(
   "/tickets",
   authenticate,
+  requireRole(UserRole.ADMIN, UserRole.MANAGER, UserRole.RESIDENT),
   async (req: Request, res: Response) => {
     try {
       const { propertyId, unitId, residentId, title, description,
@@ -163,9 +164,17 @@ router.get(
         return;
       }
 
+      const roleFilter: Record<string, any> = {};
+      if (auth.role === UserRole.RESIDENT) {
+        roleFilter.createdById = auth.userId;
+      } else if (auth.role === UserRole.TECHNICIAN) {
+        roleFilter.assignedToId = auth.userId;
+      }
+
       const tickets = await prisma.ticket.findMany({
         where: {
           organisationId: auth.organisationId,
+          ...roleFilter,
           ...(typeof status === "string"
             ? { status: status as TicketStatus }
             : {}),
@@ -215,6 +224,7 @@ const allowedTransitions: Record<TicketStatus, TicketStatus[]> = {
 router.patch(
   "/tickets/:id/assign",
   authenticate,
+  requireRole(UserRole.ADMIN, UserRole.MANAGER),
   async (req: Request, res: Response) => {
     try {
       const auth = res.locals.auth;
@@ -344,6 +354,7 @@ router.patch(
 router.patch(
   "/tickets/:id/status",
   authenticate,
+  requireRole(UserRole.ADMIN, UserRole.MANAGER, UserRole.TECHNICIAN),
   async (req: Request, res: Response) => {
     try {
       const auth = res.locals.auth;
@@ -382,6 +393,36 @@ router.patch(
           return { type: "INVALID_TRANSITION" as const };
         }
 
+        const workStatuses: TicketStatus[] = [
+          TicketStatus.IN_PROGRESS,
+          TicketStatus.ON_HOLD,
+          TicketStatus.RESOLVED,
+        ];
+        const isWorkTransition = workStatuses.includes(nextStatus);
+
+        if (auth.role === UserRole.TECHNICIAN) {
+          if (ticket.assignedToId !== auth.userId) {
+            return {
+              type: "FORBIDDEN" as const,
+              message: "Technicians can only update status on tickets assigned to them",
+            };
+          }
+
+          if (!isWorkTransition) {
+            return {
+              type: "FORBIDDEN" as const,
+              message: "Technicians cannot perform this status transition",
+            };
+          }
+        } else if (auth.role === UserRole.MANAGER) {
+          if (isWorkTransition) {
+            return {
+              type: "FORBIDDEN" as const,
+              message: "Managers cannot perform administrative overrides on technician work transitions",
+            };
+          }
+        }
+
         const update = await tx.ticket.updateMany({
           where: {
             id: ticketId,
@@ -416,6 +457,11 @@ router.patch(
 
       if (result.type === "INVALID_TRANSITION") {
         res.status(400).json({ message: "Invalid ticket status transition" });
+        return;
+      }
+
+      if (result.type === "FORBIDDEN") {
+        res.status(403).json({ message: result.message });
         return;
       }
 

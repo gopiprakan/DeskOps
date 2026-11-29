@@ -1,11 +1,12 @@
 
 import { RequestHandler } from "express";
 import * as jwt from "jsonwebtoken";
+import { UserRole } from "@prisma/client";
 
 export interface AuthUser {
     userId: string;
     organisationId: string;
-    role: string;
+    role: UserRole | string;
 }
 
 export const authenticate: RequestHandler = (req, res, next) => {
@@ -58,4 +59,26 @@ export const authenticate: RequestHandler = (req, res, next) => {
             message: "Invalid or expired authentication token",
         });
     }
+};
+
+export const requireRole = (...allowedRoles: (UserRole | string)[]): RequestHandler => {
+    return (_req, res, next) => {
+        const auth = res.locals.auth as AuthUser | undefined;
+
+        if (!auth || !auth.role) {
+            res.status(401).json({
+                message: "Authentication token is required",
+            });
+            return;
+        }
+
+        if (!allowedRoles.includes(auth.role)) {
+            res.status(403).json({
+                message: "Insufficient permissions for this resource",
+            });
+            return;
+        }
+
+        next();
+    };
 };
