@@ -12,20 +12,28 @@ const mocks = vi.hoisted(() => ({
   unitFindFirst: vi.fn(),
   residentFindFirst: vi.fn(),
   technicianProfileFindFirst: vi.fn(),
-  currentAuth: {
-    userId: "admin-1",
-    organisationId: "org-1",
-    role: "ADMIN",
+  currentAuth: null as null | {
+    userId: string;
+    organisationId: string;
+    role: string;
   },
 }));
 
 vi.mock("../middleware/auth.middleware", () => ({
   authenticate: (_req: any, res: any, next: any) => {
+    if (!mocks.currentAuth) {
+      res.status(401).json({ message: "Authentication token is required" });
+      return;
+    }
     res.locals.auth = { ...mocks.currentAuth };
     next();
   },
   requireRole: (...allowedRoles: string[]) => (_req: any, res: any, next: any) => {
     const role = res.locals.auth?.role;
+    if (!role) {
+      res.status(401).json({ message: "Authentication token is required" });
+      return;
+    }
     if (!allowedRoles.includes(role)) {
       res.status(403).json({ message: "Insufficient permissions for this resource" });
       return;
@@ -189,6 +197,41 @@ describe("Ticket status API (Existing Lifecycle Baseline Tests)", () => {
   });
 });
 
+describe("Unauthenticated Requests (401 Verification without Data Exposure)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.currentAuth = null;
+  });
+
+  it("returns 401 for GET /api/v1/tickets when unauthenticated", async () => {
+    const res = await request(app).get("/api/v1/tickets");
+    expect(res.status).toBe(401);
+    expect(res.body.message).toContain("Authentication token is required");
+    expect(mocks.ticketFindMany).not.toHaveBeenCalled();
+  });
+
+  it("returns 401 for POST /api/v1/tickets when unauthenticated", async () => {
+    const res = await request(app).post("/api/v1/tickets").send({});
+    expect(res.status).toBe(401);
+    expect(res.body.message).toContain("Authentication token is required");
+    expect(mocks.ticketCreate).not.toHaveBeenCalled();
+  });
+
+  it("returns 401 for PATCH /api/v1/tickets/:id/assign when unauthenticated", async () => {
+    const res = await request(app).patch("/api/v1/tickets/t-1/assign").send({ technicianId: "tech-1" });
+    expect(res.status).toBe(401);
+    expect(res.body.message).toContain("Authentication token is required");
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("returns 401 for PATCH /api/v1/tickets/:id/status when unauthenticated", async () => {
+    const res = await request(app).patch("/api/v1/tickets/t-1/status").send({ status: "TRIAGED" });
+    expect(res.status).toBe(401);
+    expect(res.body.message).toContain("Authentication token is required");
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+});
+
 describe("Role-Based Access Control (RBAC) & Organisation Isolation Tests", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -277,10 +320,28 @@ describe("Role-Based Access Control (RBAC) & Organisation Isolation Tests", () =
       expect(res.body.message).toContain("Insufficient permissions");
       expect(mocks.ticketCreate).not.toHaveBeenCalled();
     });
+
+    it("returns 404 if property/unit belongs to another organisation", async () => {
+      mocks.currentAuth = {
+        userId: "resident-1",
+        organisationId: "org-1",
+        role: "RESIDENT",
+      };
+      // Property/unit exists in org-2, so org-1 query returns null
+      mocks.unitFindFirst.mockResolvedValue(null);
+
+      const res = await request(app)
+        .post("/api/v1/tickets")
+        .send(validBody);
+
+      expect(res.status).toBe(404);
+      expect(res.body.message).toBe("Property or unit not found");
+      expect(mocks.ticketCreate).not.toHaveBeenCalled();
+    });
   });
 
   describe("GET /api/v1/tickets (List Scoping & Intra-Tenant Isolation)", () => {
-    it("scopes RESIDENT query to only their own created tickets", async () => {
+    it("scopes RESIDENT query to only their own created tickets (cannot read another resident's tickets)", async () => {
       mocks.currentAuth = {
         userId: "resident-1",
         organisationId: "org-1",
@@ -303,7 +364,7 @@ describe("Role-Based Access Control (RBAC) & Organisation Isolation Tests", () =
       );
     });
 
-    it("scopes TECHNICIAN query to only tickets assigned to them", async () => {
+    it("scopes TECHNICIAN query to only tickets assigned to them (cannot read other technicians' or unassigned tickets)", async () => {
       mocks.currentAuth = {
         userId: "tech-1",
         organisationId: "org-1",
@@ -442,6 +503,24 @@ describe("Role-Based Access Control (RBAC) & Organisation Isolation Tests", () =
       expect(res.body.message).toContain("Insufficient permissions");
       expect(mocks.updateMany).not.toHaveBeenCalled();
     });
+
+    it("returns 404 when attempting to assign a ticket belonging to another organisation", async () => {
+      mocks.currentAuth = {
+        userId: "admin-1",
+        organisationId: "org-1",
+        role: "ADMIN",
+      };
+      // Cross-tenant lookup returns null because organisationId does not match
+      mocks.findFirst.mockResolvedValue(null);
+
+      const res = await request(app)
+        .patch("/api/v1/tickets/t-other-org/assign")
+        .send({ technicianId: "tech-1" });
+
+      expect(res.status).toBe(404);
+      expect(res.body.message).toBe("Ticket not found");
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+    });
   });
 
   describe("PATCH /api/v1/tickets/:id/status (Role-Based Transitions & Intra-Tenant Checks)", () => {
@@ -467,12 +546,33 @@ describe("Role-Based Access Control (RBAC) & Organisation Isolation Tests", () =
         organisationId: "org-1",
         role: "TECHNICIAN",
       };
-      // Ticket belongs to same organisation, but assigned to tech-2
       mocks.findFirst.mockResolvedValue({
         id: "t-1",
         organisationId: "org-1",
         status: TicketStatus.ASSIGNED,
         assignedToId: "tech-2",
+      });
+
+      const res = await request(app)
+        .patch("/api/v1/tickets/t-1/status")
+        .send({ status: "IN_PROGRESS" });
+
+      expect(res.status).toBe(403);
+      expect(res.body.message).toContain("only update status on tickets assigned to them");
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("denies TECHNICIAN from updating an UNASSIGNED ticket (403 Forbidden)", async () => {
+      mocks.currentAuth = {
+        userId: "tech-1",
+        organisationId: "org-1",
+        role: "TECHNICIAN",
+      };
+      mocks.findFirst.mockResolvedValue({
+        id: "t-1",
+        organisationId: "org-1",
+        status: TicketStatus.ASSIGNED,
+        assignedToId: null,
       });
 
       const res = await request(app)
