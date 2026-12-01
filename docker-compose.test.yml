@@ -1,0 +1,17 @@
+services:
+  db-test:
+    image: postgres:16
+    container_name: deskops-test-postgres
+    environment:
+      POSTGRES_USER: deskops_test
+      POSTGRES_PASSWORD: deskops_test_password
+      POSTGRES_DB: deskops_test
+    ports:
+      - "5433:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U deskops_test -d deskops_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
