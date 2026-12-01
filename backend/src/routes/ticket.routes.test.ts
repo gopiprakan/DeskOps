@@ -521,6 +521,26 @@ describe("Role-Based Access Control (RBAC) & Organisation Isolation Tests", () =
       expect(res.body.message).toBe("Ticket not found");
       expect(mocks.updateMany).not.toHaveBeenCalled();
     });
+
+    it("returns 409 when attempting to assign a ticket that is already ASSIGNED", async () => {
+      mocks.currentAuth = {
+        userId: "admin-1",
+        organisationId: "org-1",
+        role: "ADMIN",
+      };
+      mocks.findFirst.mockResolvedValue({
+        id: "t-1",
+        status: TicketStatus.ASSIGNED,
+        assignedToId: "tech-1",
+      });
+
+      const res = await request(app)
+        .patch("/api/v1/tickets/t-1/assign")
+        .send({ technicianId: "tech-2" });
+
+      expect(res.status).toBe(409);
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+    });
   });
 
   describe("PATCH /api/v1/tickets/:id/status (Role-Based Transitions & Intra-Tenant Checks)", () => {

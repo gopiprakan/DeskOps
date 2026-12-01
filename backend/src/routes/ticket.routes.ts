@@ -253,6 +253,10 @@ router.patch(
           return { type: "NOT_FOUND" as const };
         }
 
+        if (ticket.status === TicketStatus.ASSIGNED) {
+          return { type: "CONFLICT" as const };
+        }
+
         if (ticket.status !== TicketStatus.TRIAGED) {
           return { type: "INVALID_STATUS" as const };
         }

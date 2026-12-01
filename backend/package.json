@@ -8,6 +8,7 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "test": "vitest run src",
+    "test:integration": "tsx scripts/run-integration-tests.ts",
     "bootstrap:admin": "tsx src/scripts/bootstrap-admin.ts",
     "dev": "tsx watch src/index.ts"
   },

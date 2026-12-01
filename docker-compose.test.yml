@@ -1,3 +1,5 @@
+name: deskops-test
+
 services:
   db-test:
     image: postgres:16
