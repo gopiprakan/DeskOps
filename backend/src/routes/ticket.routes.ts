@@ -31,7 +31,7 @@ router.post(
   requireRole(UserRole.ADMIN, UserRole.MANAGER, UserRole.RESIDENT),
   async (req: Request, res: Response) => {
     try {
-      const { propertyId, unitId, residentId, title, description,
+      const { propertyId, unitId, residentId, requiredSkillId, title, description,
         priority, isTemperatureControlled, temperatureZone,
         temperatureReading } = req.body;
 
@@ -64,6 +64,18 @@ router.post(
         res.status(400).json({ message: "Invalid resident ID" });
         return;
       }
+
+      if (
+        requiredSkillId !== undefined &&
+        requiredSkillId !== null &&
+        (typeof requiredSkillId !== "string" || !requiredSkillId.trim())
+      ) {
+        res.status(400).json({ message: "Invalid required skill ID" });
+        return;
+      }
+
+      const trimmedRequiredSkillId =
+        typeof requiredSkillId === "string" ? requiredSkillId.trim() : null;
 
       if (
         isTemperatureControlled !== undefined &&
@@ -124,6 +136,20 @@ router.post(
         }
       }
 
+      if (trimmedRequiredSkillId) {
+        const skill = await prisma.skill.findFirst({
+          where: {
+            id: trimmedRequiredSkillId,
+            organisationId: auth.organisationId,
+          },
+        });
+
+        if (!skill) {
+          res.status(404).json({ message: "Skill not found" });
+          return;
+        }
+      }
+
       const ticket = await prisma.$transaction(async (tx) => {
         const created = await tx.ticket.create({
           data: {
@@ -131,6 +157,9 @@ router.post(
             propertyId,
             unitId,
             residentId: residentId || null,
+            ...(trimmedRequiredSkillId
+              ? { requiredSkillId: trimmedRequiredSkillId }
+              : {}),
             createdById: auth.userId,
             title: title.trim(),
             description: description.trim(),
@@ -214,6 +243,9 @@ router.get(
           assignedTo: {
             select: { id: true, name: true },
           },
+          requiredSkill: {
+            select: { id: true, name: true },
+          },
         },
       });
 
@@ -268,6 +300,9 @@ router.get(
           },
           assignedTo: {
             select: { id: true, name: true, role: true },
+          },
+          requiredSkill: {
+            select: { id: true, name: true },
           },
         },
       });
@@ -436,6 +471,32 @@ router.patch(
           return { type: "TECHNICIAN_NOT_FOUND" as const };
         }
 
+        const coverage = await tx.technicianPropertyCoverage.findFirst({
+          where: {
+            organisationId: auth.organisationId,
+            technicianProfileId: technician.id,
+            propertyId: ticket.propertyId,
+          },
+        });
+
+        if (!coverage) {
+          return { type: "COVERAGE_MISSING" as const };
+        }
+
+        if (ticket.requiredSkillId) {
+          const skillMatch = await tx.technicianSkill.findFirst({
+            where: {
+              organisationId: auth.organisationId,
+              technicianProfileId: technician.id,
+              skillId: ticket.requiredSkillId,
+            },
+          });
+
+          if (!skillMatch) {
+            return { type: "SKILL_MISSING" as const };
+          }
+        }
+
         const update = await tx.ticket.updateMany({
           where: {
             id: ticketId,
@@ -485,6 +546,20 @@ router.patch(
       if (result.type === "TECHNICIAN_NOT_FOUND") {
         res.status(404).json({
           message: "Available technician not found",
+        });
+        return;
+      }
+
+      if (result.type === "COVERAGE_MISSING") {
+        res.status(400).json({
+          message: "Technician does not cover the ticket's property",
+        });
+        return;
+      }
+
+      if (result.type === "SKILL_MISSING") {
+        res.status(400).json({
+          message: "Technician lacks the required skill for this ticket",
         });
         return;
       }

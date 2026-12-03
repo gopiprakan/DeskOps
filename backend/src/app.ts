@@ -1,4 +1,5 @@
 import ticketRoutes from "./routes/ticket.routes";
+import technicianRoutes from "./routes/technician.routes";
 import express, { Express } from "express";
 import cors, { CorsOptions } from "cors";
 import helmet from "helmet";
@@ -29,6 +30,7 @@ app.use(express.json());
 
 app.use("/api/v1", authRoutes);
 app.use("/api/v1", ticketRoutes);
+app.use("/api/v1", technicianRoutes);
 
 // Base health check endpoints (/health, /ready)
 app.use(healthRoutes);
