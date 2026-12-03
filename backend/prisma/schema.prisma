@@ -31,6 +31,11 @@ enum TicketPriority {
   URGENT
 }
 
+enum CommentVisibility {
+  PUBLIC
+  INTERNAL
+}
+
 model Organisation {
   organisationId String   @id @default(cuid())
   name           String
@@ -57,6 +62,7 @@ model User {
   createdTickets  Ticket[]           @relation("TicketCreator")
   assignedTickets Ticket[]           @relation("TicketAssignee")
   ticketEvents    TicketEvent[]      @relation("TicketEventActor")
+  ticketComments  TicketComment[]    @relation("TicketCommentAuthor")
 
   @@unique([organisationId, email])
   @@unique([organisationId, id])
@@ -155,7 +161,8 @@ model Ticket {
   createdBy  User  @relation("TicketCreator", fields: [organisationId, createdById], references: [organisationId, id])
   assignedTo User? @relation("TicketAssignee", fields: [organisationId, assignedToId], references: [organisationId, id])
 
-  events TicketEvent[]
+  events   TicketEvent[]
+  comments TicketComment[]
 
   @@unique([organisationId, id])
   @@index([organisationId, status])
@@ -180,4 +187,21 @@ model TicketEvent {
 
   @@index([organisationId, ticketId, createdAt])
   @@index([organisationId, actorId])
+}
+
+model TicketComment {
+  id             String            @id @default(cuid())
+  organisationId String
+  ticketId       String
+  authorId       String
+  body           String
+  visibility     CommentVisibility @default(PUBLIC)
+  createdAt      DateTime          @default(now())
+
+  ticket Ticket @relation(fields: [organisationId, ticketId], references: [organisationId, id])
+  author User   @relation("TicketCommentAuthor", fields: [organisationId, authorId], references: [organisationId, id])
+
+  @@unique([organisationId, id])
+  @@index([organisationId, ticketId, createdAt])
+  @@index([organisationId, authorId])
 }
