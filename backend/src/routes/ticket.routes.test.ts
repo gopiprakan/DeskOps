@@ -12,7 +12,10 @@ const mocks = vi.hoisted(() => ({
   ticketCreate: vi.fn(),
   unitFindFirst: vi.fn(),
   residentFindFirst: vi.fn(),
+  skillFindFirst: vi.fn(),
   technicianProfileFindFirst: vi.fn(),
+  technicianPropertyCoverageFindFirst: vi.fn(),
+  technicianSkillFindFirst: vi.fn(),
   currentAuth: null as null | {
     userId: string;
     organisationId: string;
@@ -51,8 +54,17 @@ vi.mock("../config/prisma", () => ({
     resident: {
       findFirst: mocks.residentFindFirst,
     },
+    skill: {
+      findFirst: mocks.skillFindFirst,
+    },
     technicianProfile: {
       findFirst: mocks.technicianProfileFindFirst,
+    },
+    technicianPropertyCoverage: {
+      findFirst: mocks.technicianPropertyCoverageFindFirst,
+    },
+    technicianSkill: {
+      findFirst: mocks.technicianSkillFindFirst,
     },
     ticket: {
       findFirst: mocks.findFirst,
@@ -72,8 +84,17 @@ vi.mock("../config/prisma", () => ({
         resident: {
           findFirst: mocks.residentFindFirst,
         },
+        skill: {
+          findFirst: mocks.skillFindFirst,
+        },
         technicianProfile: {
           findFirst: mocks.technicianProfileFindFirst,
+        },
+        technicianPropertyCoverage: {
+          findFirst: mocks.technicianPropertyCoverageFindFirst,
+        },
+        technicianSkill: {
+          findFirst: mocks.technicianSkillFindFirst,
         },
         ticket: {
           findFirst: mocks.findFirst,
@@ -438,11 +459,18 @@ describe("Role-Based Access Control (RBAC) & Organisation Isolation Tests", () =
         organisationId: "org-1",
         role: "ADMIN",
       };
-      mocks.findFirst.mockResolvedValue({ id: "t-1", status: TicketStatus.TRIAGED });
+      mocks.findFirst.mockResolvedValue({
+        id: "t-1",
+        propertyId: "prop-1",
+        requiredSkillId: null,
+        status: TicketStatus.TRIAGED,
+      });
       mocks.technicianProfileFindFirst.mockResolvedValue({
+        id: "prof-1",
         userId: "tech-1",
         user: { id: "tech-1", name: "John Tech" },
       });
+      mocks.technicianPropertyCoverageFindFirst.mockResolvedValue({ id: "cov-1" });
       mocks.updateMany.mockResolvedValue({ count: 1 });
       mocks.createEvent.mockResolvedValue({});
 
@@ -460,11 +488,18 @@ describe("Role-Based Access Control (RBAC) & Organisation Isolation Tests", () =
         organisationId: "org-1",
         role: "MANAGER",
       };
-      mocks.findFirst.mockResolvedValue({ id: "t-1", status: TicketStatus.TRIAGED });
+      mocks.findFirst.mockResolvedValue({
+        id: "t-1",
+        propertyId: "prop-1",
+        requiredSkillId: null,
+        status: TicketStatus.TRIAGED,
+      });
       mocks.technicianProfileFindFirst.mockResolvedValue({
+        id: "prof-1",
         userId: "tech-1",
         user: { id: "tech-1", name: "John Tech" },
       });
+      mocks.technicianPropertyCoverageFindFirst.mockResolvedValue({ id: "cov-1" });
       mocks.updateMany.mockResolvedValue({ count: 1 });
       mocks.createEvent.mockResolvedValue({});
 
@@ -1512,6 +1547,178 @@ describe("Core Ticket Lifecycle, Detail, History & Validation Tests", () => {
 
       expect(res.status).toBe(404);
       expect(res.body.message).toBe("Ticket not found");
+    });
+  });
+
+  describe("Technician Skills & Property Coverage Validation", () => {
+    it("rejects non-string or blank requiredSkillId on POST /api/v1/tickets (400)", async () => {
+      mocks.currentAuth = {
+        userId: "resident-1",
+        organisationId: "org-1",
+        role: "RESIDENT",
+      };
+
+      const res = await request(app)
+        .post("/api/v1/tickets")
+        .send({
+          propertyId: "prop-1",
+          unitId: "unit-1",
+          requiredSkillId: "   ",
+          title: "AC Repair",
+          description: "Cooling unit stopped",
+        });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe("Invalid required skill ID");
+    });
+
+    it("returns 404 on POST /api/v1/tickets when requiredSkillId does not belong to organisation", async () => {
+      mocks.currentAuth = {
+        userId: "resident-1",
+        organisationId: "org-1",
+        role: "RESIDENT",
+      };
+      mocks.unitFindFirst.mockResolvedValue({ id: "unit-1", propertyId: "prop-1" });
+      mocks.skillFindFirst.mockResolvedValue(null);
+
+      const res = await request(app)
+        .post("/api/v1/tickets")
+        .send({
+          propertyId: "prop-1",
+          unitId: "unit-1",
+          requiredSkillId: "skill-other-org",
+          title: "AC Repair",
+          description: "Cooling unit stopped",
+        });
+
+      expect(res.status).toBe(404);
+      expect(res.body.message).toBe("Skill not found");
+      expect(mocks.ticketCreate).not.toHaveBeenCalled();
+    });
+
+    it("creates ticket with valid requiredSkillId in organisation (201)", async () => {
+      mocks.currentAuth = {
+        userId: "resident-1",
+        organisationId: "org-1",
+        role: "RESIDENT",
+      };
+      mocks.unitFindFirst.mockResolvedValue({ id: "unit-1", propertyId: "prop-1" });
+      mocks.skillFindFirst.mockResolvedValue({ id: "skill-hvac", organisationId: "org-1" });
+      mocks.ticketCreate.mockResolvedValue({
+        id: "t-skill-1",
+        requiredSkillId: "skill-hvac",
+      });
+      mocks.createEvent.mockResolvedValue({});
+
+      const res = await request(app)
+        .post("/api/v1/tickets")
+        .send({
+          propertyId: "prop-1",
+          unitId: "unit-1",
+          requiredSkillId: " skill-hvac ",
+          title: "AC Repair",
+          description: "Cooling unit stopped",
+        });
+
+      expect(res.status).toBe(201);
+      expect(mocks.ticketCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            requiredSkillId: "skill-hvac",
+          }),
+        })
+      );
+    });
+
+    it("rejects assignment when technician does not cover the ticket's property (400)", async () => {
+      mocks.currentAuth = {
+        userId: "admin-1",
+        organisationId: "org-1",
+        role: "ADMIN",
+      };
+      mocks.findFirst.mockResolvedValue({
+        id: "t-1",
+        propertyId: "prop-1",
+        requiredSkillId: null,
+        status: TicketStatus.TRIAGED,
+      });
+      mocks.technicianProfileFindFirst.mockResolvedValue({
+        id: "prof-1",
+        userId: "tech-1",
+        user: { id: "tech-1", name: "Tech One" },
+      });
+      mocks.technicianPropertyCoverageFindFirst.mockResolvedValue(null);
+
+      const res = await request(app)
+        .patch("/api/v1/tickets/t-1/assign")
+        .send({ technicianId: "tech-1" });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe(
+        "Technician does not cover the ticket's property"
+      );
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("rejects assignment when technician lacks the ticket's required skill (400)", async () => {
+      mocks.currentAuth = {
+        userId: "manager-1",
+        organisationId: "org-1",
+        role: "MANAGER",
+      };
+      mocks.findFirst.mockResolvedValue({
+        id: "t-1",
+        propertyId: "prop-1",
+        requiredSkillId: "skill-hvac",
+        status: TicketStatus.TRIAGED,
+      });
+      mocks.technicianProfileFindFirst.mockResolvedValue({
+        id: "prof-1",
+        userId: "tech-1",
+        user: { id: "tech-1", name: "Tech One" },
+      });
+      mocks.technicianPropertyCoverageFindFirst.mockResolvedValue({ id: "cov-1" });
+      mocks.technicianSkillFindFirst.mockResolvedValue(null);
+
+      const res = await request(app)
+        .patch("/api/v1/tickets/t-1/assign")
+        .send({ technicianId: "tech-1" });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe(
+        "Technician lacks the required skill for this ticket"
+      );
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("assigns technician when property coverage and required skill both match (200)", async () => {
+      mocks.currentAuth = {
+        userId: "admin-1",
+        organisationId: "org-1",
+        role: "ADMIN",
+      };
+      mocks.findFirst.mockResolvedValue({
+        id: "t-1",
+        propertyId: "prop-1",
+        requiredSkillId: "skill-hvac",
+        status: TicketStatus.TRIAGED,
+      });
+      mocks.technicianProfileFindFirst.mockResolvedValue({
+        id: "prof-1",
+        userId: "tech-1",
+        user: { id: "tech-1", name: "Tech One" },
+      });
+      mocks.technicianPropertyCoverageFindFirst.mockResolvedValue({ id: "cov-1" });
+      mocks.technicianSkillFindFirst.mockResolvedValue({ id: "ts-1" });
+      mocks.updateMany.mockResolvedValue({ count: 1 });
+      mocks.createEvent.mockResolvedValue({});
+
+      const res = await request(app)
+        .patch("/api/v1/tickets/t-1/assign")
+        .send({ technicianId: "tech-1" });
+
+      expect(res.status).toBe(200);
+      expect(res.body.technician.id).toBe("tech-1");
     });
   });
 });

@@ -140,8 +140,15 @@ Proposed endpoints:
 | POST | /api/v1/tickets | Create a ticket |
 | GET | /api/v1/tickets/:id | Get ticket details |
 | PATCH | /api/v1/tickets/:id/status | Change ticket status |
-| POST | /api/v1/tickets/:id/assign | Assign a technician |
+| PATCH | /api/v1/tickets/:id/assign | Assign a technician |
 | GET | /api/v1/tickets/:id/history | View ticket history |
+| POST | /api/v1/skills | Create an organisation skill (`ADMIN`, `MANAGER`) |
+| GET | /api/v1/skills | List organisation skills |
+| GET | /api/v1/technicians/:userId | View technician profile, skills and property coverage |
+| POST | /api/v1/technicians/:userId/skills | Assign a skill to a technician (`ADMIN`, `MANAGER`) |
+| DELETE | /api/v1/technicians/:userId/skills/:skillId | Remove a skill from a technician (`ADMIN`, `MANAGER`) |
+| POST | /api/v1/technicians/:userId/coverage | Assign property coverage (`ADMIN`, `MANAGER`) |
+| DELETE | /api/v1/technicians/:userId/coverage/:propertyId | Remove property coverage (`ADMIN`, `MANAGER`) |
 | POST | /api/v1/tickets/:id/comments | Add a comment |
 | POST | /api/v1/tickets/:id/attachments | Request an upload URL |
 
@@ -296,9 +303,10 @@ Proposed table responsibilities:
 | Unit | organisationId, unitId, propertyId, unit label; property must belong to same organisation |
 | User | organisationId, userId, email, passwordHash, role, account status; unique email within organisation |
 | TechnicianProfile | organisationId, userId, availability/profile fields |
-| TechnicianSkill | organisationId, technicianUserId, skillId |
-| TechnicianPropertyCoverage | organisationId, technicianUserId, propertyId |
-| Ticket | organisationId, ticketId, unitId, createdBy, category, priority, status, timestamps |
+| Skill | organisationId, id, name; unique name within organisation |
+| TechnicianSkill | organisationId, technicianProfileId, skillId; composite FK to TechnicianProfile and Skill |
+| TechnicianPropertyCoverage | organisationId, technicianProfileId, propertyId; composite FK to TechnicianProfile and Property |
+| Ticket | organisationId, ticketId, unitId, createdBy, requiredSkillId (optional), priority, status, timestamps |
 | TicketEvent | organisationId, ticketId, actorUserId, eventType, before/after values, createdAt |
 | Comment | organisationId, ticketId, authorUserId, visibility, body, createdAt |
 | Attachment | organisationId, ticketId, uploaderUserId, objectKey, contentType, sizeBytes, status |
@@ -338,7 +346,7 @@ The critical assignment operation must be transactional.
 Proposed behavior:
 1. Authenticate the caller and establish organisation context.
 2. Confirm the ticket and technician belong to the same organisation.
-3. Confirm the technician covers the ticket's property and has the required skills.
+3. Confirm the technician covers the ticket's property (`TechnicianPropertyCoverage`) and, when `requiredSkillId` is set on the ticket, holds the required skill (`TechnicianSkill`). See [Skills & Property Coverage Guide](skills-coverage-guide.md) for API details and existing-technician onboarding/backfill steps.
 4. Perform a conditional write or row-locked transaction so only one concurrent request can claim an unassigned ticket.
 5. Create the assignment record and audit event only for the winning request.
 6. Return a conflict response to losing concurrent requests.

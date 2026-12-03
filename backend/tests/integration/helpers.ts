@@ -25,8 +25,12 @@ export async function cleanTestDatabase(): Promise<void> {
 
   await prisma.$executeRawUnsafe(`
     TRUNCATE TABLE
+      "TicketComment",
       "TicketEvent",
       "Ticket",
+      "TechnicianPropertyCoverage",
+      "TechnicianSkill",
+      "Skill",
       "TechnicianProfile",
       "Resident",
       "Unit",
@@ -42,10 +46,11 @@ export interface OrgFixture {
   propertyId: string;
   unitId: string;
   residentRecordId: string;
+  skillId: string;
   admin: { id: string; email: string; password: string };
   manager: { id: string; email: string; password: string };
-  technician1: { id: string; email: string; password: string };
-  technician2: { id: string; email: string; password: string };
+  technician1: { id: string; profileId: string; email: string; password: string };
+  technician2: { id: string; profileId: string; email: string; password: string };
   resident1: { id: string; email: string; password: string };
   resident2: { id: string; email: string; password: string };
 }
@@ -129,19 +134,50 @@ export async function seedOrganisationFixture(
     UserRole.RESIDENT
   );
 
-  await prisma.technicianProfile.createMany({
+  const prof1 = await prisma.technicianProfile.create({
+    data: {
+      organisationId: org.organisationId,
+      userId: tech1.id,
+      availability: true,
+    },
+  });
+
+  const prof2 = await prisma.technicianProfile.create({
+    data: {
+      organisationId: org.organisationId,
+      userId: tech2.id,
+      availability: true,
+    },
+  });
+
+  const skill = await prisma.skill.create({
+    data: {
+      organisationId: org.organisationId,
+      name: `${prefix} General Maintenance`,
+    },
+  });
+
+  await prisma.technicianPropertyCoverage.createMany({
     data: [
       {
         organisationId: org.organisationId,
-        userId: tech1.id,
-        availability: true,
+        technicianProfileId: prof1.id,
+        propertyId: property.id,
       },
       {
         organisationId: org.organisationId,
-        userId: tech2.id,
-        availability: true,
+        technicianProfileId: prof2.id,
+        propertyId: property.id,
       },
     ],
+  });
+
+  await prisma.technicianSkill.create({
+    data: {
+      organisationId: org.organisationId,
+      technicianProfileId: prof1.id,
+      skillId: skill.id,
+    },
   });
 
   return {
@@ -149,10 +185,11 @@ export async function seedOrganisationFixture(
     propertyId: property.id,
     unitId: unit.id,
     residentRecordId: residentRecord.id,
+    skillId: skill.id,
     admin: { id: admin.id, email: admin.email, password },
     manager: { id: manager.id, email: manager.email, password },
-    technician1: { id: tech1.id, email: tech1.email, password },
-    technician2: { id: tech2.id, email: tech2.email, password },
+    technician1: { id: tech1.id, profileId: prof1.id, email: tech1.email, password },
+    technician2: { id: tech2.id, profileId: prof2.id, email: tech2.email, password },
     resident1: { id: resident1.id, email: resident1.email, password },
     resident2: { id: resident2.id, email: resident2.email, password },
   };

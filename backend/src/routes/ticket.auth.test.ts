@@ -9,7 +9,10 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   updateMany: vi.fn(),
   unitFindFirst: vi.fn(),
+  skillFindFirst: vi.fn(),
   technicianProfileFindFirst: vi.fn(),
+  technicianPropertyCoverageFindFirst: vi.fn(),
+  technicianSkillFindFirst: vi.fn(),
   createEvent: vi.fn(),
 }));
 
@@ -17,7 +20,12 @@ vi.mock("../config/prisma", () => ({
   prisma: {
     unit: { findFirst: mocks.unitFindFirst },
     resident: { findFirst: vi.fn() },
+    skill: { findFirst: mocks.skillFindFirst },
     technicianProfile: { findFirst: mocks.technicianProfileFindFirst },
+    technicianPropertyCoverage: {
+      findFirst: mocks.technicianPropertyCoverageFindFirst,
+    },
+    technicianSkill: { findFirst: mocks.technicianSkillFindFirst },
     ticket: {
       findFirst: mocks.findFirst,
       findMany: mocks.findMany,
@@ -29,7 +37,12 @@ vi.mock("../config/prisma", () => ({
       callback({
         unit: { findFirst: mocks.unitFindFirst },
         resident: { findFirst: vi.fn() },
+        skill: { findFirst: mocks.skillFindFirst },
         technicianProfile: { findFirst: mocks.technicianProfileFindFirst },
+        technicianPropertyCoverage: {
+          findFirst: mocks.technicianPropertyCoverageFindFirst,
+        },
+        technicianSkill: { findFirst: mocks.technicianSkillFindFirst },
         ticket: {
           findFirst: mocks.findFirst,
           findMany: mocks.findMany,
@@ -128,11 +141,18 @@ describe("Ticket routes with REAL JWT authentication and role middleware", () =>
 
   it("allows MANAGER to assign technician using real JWT (200)", async () => {
     const token = signToken("mgr-1", "org-1", UserRole.MANAGER);
-    mocks.findFirst.mockResolvedValue({ id: "t-1", status: TicketStatus.TRIAGED });
+    mocks.findFirst.mockResolvedValue({
+      id: "t-1",
+      propertyId: "prop-1",
+      requiredSkillId: null,
+      status: TicketStatus.TRIAGED,
+    });
     mocks.technicianProfileFindFirst.mockResolvedValue({
+      id: "prof-1",
       userId: "tech-1",
       user: { id: "tech-1", name: "Tech One" },
     });
+    mocks.technicianPropertyCoverageFindFirst.mockResolvedValue({ id: "cov-1" });
     mocks.updateMany.mockResolvedValue({ count: 1 });
     mocks.createEvent.mockResolvedValue({});
 
