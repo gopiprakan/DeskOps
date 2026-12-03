@@ -196,7 +196,7 @@ Access will be enforced by backend authorization checks, not only by hiding fron
 
 The duplicate ticket will be closed, and its comments and watchers will be moved to the original ticket.
 
-An impact estimate will be prepared covering affected data, API, interface, testing, effort and risks when the change request is issued.
+An impact estimate has been prepared covering affected data, API, interface, testing, effort and risks: see [CR-1 Impact Estimate](cr-1-impact-estimate.md). Implementation is gated on the teammate-owned watcher model (`TicketWatcher`).
 
 ## 13. Testing Strategy
 
@@ -325,6 +325,12 @@ The requirements name the states and require a strict state machine, but do not 
 
 The service layer must validate the transition. A status change and its TicketEvent record must be written in one database transaction. The API must reject illegal transitions with a consistent 4xx error. The reopen window must be configurable, not hard-coded.
 
+**Proposed reopen-window policy (pending mentor confirmation):**
+- Default window: `72` hours, configured via `TICKET_REOPEN_WINDOW_HOURS` (validated as a positive integer).
+- Permitted edge: `RESOLVED -> IN_PROGRESS` only (`CLOSED` tickets cannot reopen).
+- Authorised roles: `ADMIN` and `MANAGER` within their organisation, and `RESIDENT` for their own created tickets only; `TECHNICIAN` cannot reopen tickets.
+- Safety & audit rules: Reopen is rejected if `resolvedAt` is `null` or if `now - resolvedAt > window`; on success, `resolvedAt` is cleared (`null`), `assignedToId` is preserved, and the actor/transition is recorded atomically in `TicketEvent`.
+
 ### 18.4 Assignment concurrency
 
 The critical assignment operation must be transactional.
@@ -407,7 +413,7 @@ The project document requires a permission matrix but does not prescribe exact r
 |---|---:|---:|---:|
 | Create a ticket | Own organisation | As permitted by policy | Yes |
 | View a ticket | Own tickets | Assigned/authorised tickets | Organisation scope |
-| Change ticket status | No | Assigned tickets, permitted transitions | Permitted administrative transitions |
+| Change ticket status | Reopen own `RESOLVED` tickets inside window (proposed, pending mentor confirmation) | Assigned tickets, permitted work transitions (`IN_PROGRESS`, `ON_HOLD`, `RESOLVED`); no reopen | Permitted administrative transitions (`ADMIN`: overrides; `MANAGER`: triage, reopen, close) |
 | Assign a technician | No | No | Yes |
 | Add public comment | Own/authorised tickets | Authorised tickets | Yes |
 | Add internal comment | No | Yes | Yes |
@@ -436,7 +442,7 @@ The product title includes an SLA engine and the business context discusses agre
 - Whether the solo intern owns all product modules or a defined subset.
 - Mentor-confirmed backend framework choice (Express or NestJS).
 - Final role names, permissions and transition edges.
-- Reopen-window duration and who may reopen.
+- Reopen-window duration and who may reopen (proposed implementation uses `TICKET_REOPEN_WINDOW_HOURS=72` for `ADMIN`, `MANAGER`, and creator `RESIDENT`, pending mentor confirmation).
 - Email provider or mock endpoint contract.
 - S3-compatible storage provider and free-tier configuration.
 - Whether an existing repository/team workflow must be followed.

@@ -356,12 +356,21 @@ describe("AC-1.1 PostgreSQL Multi-Tenant Isolation & RBAC Integration", () => {
       .send({ status: TicketStatus.IN_PROGRESS });
     expect(adminOverride.status).toBe(200);
 
-    // Verify full persisted event timeline for ticketANewId
-    const events = await prisma.ticketEvent.findMany({
-      where: { ticketId: ticketANewId },
-      orderBy: { createdAt: "asc" },
+    // Verify resolvedAt and closedAt timestamps were persisted in PostgreSQL
+    const closedTicket = await prisma.ticket.findUniqueOrThrow({
+      where: { id: ticketANewId },
     });
-    expect(events.map((e) => e.toStatus)).toEqual([
+    expect(closedTicket.status).toBe(TicketStatus.CLOSED);
+    expect(closedTicket.resolvedAt).toBeInstanceOf(Date);
+    expect(closedTicket.closedAt).toBeInstanceOf(Date);
+
+    // Verify full persisted event timeline via GET /api/v1/tickets/:id/history
+    const historyRes = await request(app)
+      .get(`/api/v1/tickets/${ticketANewId}/history`)
+      .set("Authorization", `Bearer ${resident1AToken}`);
+    expect(historyRes.status).toBe(200);
+    expect(historyRes.body.count).toBe(6);
+    expect(historyRes.body.events.map((e: any) => e.toStatus)).toEqual([
       TicketStatus.NEW,
       TicketStatus.TRIAGED,
       TicketStatus.ASSIGNED,
@@ -369,5 +378,77 @@ describe("AC-1.1 PostgreSQL Multi-Tenant Isolation & RBAC Integration", () => {
       TicketStatus.RESOLVED,
       TicketStatus.CLOSED,
     ]);
+  });
+
+  it("enforces tenant isolation and role scoping on GET /tickets/:id, GET /tickets/:id/history, and /auth endpoints", async () => {
+    // Cross-org detail and history must return 404
+    const crossDetail = await request(app)
+      .get(`/api/v1/tickets/${ticketBNewId}`)
+      .set("Authorization", `Bearer ${adminAToken}`);
+    expect(crossDetail.status).toBe(404);
+
+    const crossHistory = await request(app)
+      .get(`/api/v1/tickets/${ticketBNewId}/history`)
+      .set("Authorization", `Bearer ${adminAToken}`);
+    expect(crossHistory.status).toBe(404);
+
+    // Resident 1 can read own detail (200) without passwordHash leak, but not Resident 2's ticket (403)
+    const ownDetail = await request(app)
+      .get(`/api/v1/tickets/${ticketANewId}`)
+      .set("Authorization", `Bearer ${resident1AToken}`);
+    expect(ownDetail.status).toBe(200);
+    expect(ownDetail.body.ticket.createdBy).toBeDefined();
+    expect(ownDetail.body.ticket.createdBy.passwordHash).toBeUndefined();
+
+    const otherResDetail = await request(app)
+      .get(`/api/v1/tickets/${ticketARes2Id}`)
+      .set("Authorization", `Bearer ${resident1AToken}`);
+    expect(otherResDetail.status).toBe(403);
+
+    const otherResHistory = await request(app)
+      .get(`/api/v1/tickets/${ticketARes2Id}/history`)
+      .set("Authorization", `Bearer ${resident1AToken}`);
+    expect(otherResHistory.status).toBe(403);
+
+    // Technician 1 can read assigned ticket detail & history, but not unassigned ticket
+    const techAssignedDetail = await request(app)
+      .get(`/api/v1/tickets/${ticketAAssignedToTech1Id}`)
+      .set("Authorization", `Bearer ${tech1AToken}`);
+    expect(techAssignedDetail.status).toBe(200);
+
+    const techUnassignedDetail = await request(app)
+      .get(`/api/v1/tickets/${ticketANewId}`)
+      .set("Authorization", `Bearer ${tech1AToken}`);
+    expect(techUnassignedDetail.status).toBe(403);
+
+    const tech2AssignedDetail = await request(app)
+      .get(`/api/v1/tickets/${ticketAAssignedToTech1Id}`)
+      .set("Authorization", `Bearer ${tech2AToken}`);
+    expect(tech2AssignedDetail.status).toBe(403);
+
+    // Auth negative & /auth/me checks against PostgreSQL
+    const wrongPassLogin = await request(app).post("/api/v1/auth/login").send({
+      organisationId: orgA.organisationId,
+      email: orgA.admin.email,
+      password: "WrongPassword999!",
+    });
+    expect(wrongPassLogin.status).toBe(401);
+
+    const crossOrgLogin = await request(app).post("/api/v1/auth/login").send({
+      organisationId: orgB.organisationId,
+      email: orgA.admin.email,
+      password: orgA.admin.password,
+    });
+    expect(crossOrgLogin.status).toBe(401);
+
+    const meRes = await request(app)
+      .get("/api/v1/auth/me")
+      .set("Authorization", `Bearer ${adminAToken}`);
+    expect(meRes.status).toBe(200);
+    expect(meRes.body.user).toEqual({
+      userId: orgA.admin.id,
+      organisationId: orgA.organisationId,
+      role: "ADMIN",
+    });
   });
 });

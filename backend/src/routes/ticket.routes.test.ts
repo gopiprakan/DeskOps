@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
 import request from "supertest";
 import { TicketPriority, TicketStatus, UserRole } from "@prisma/client";
@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   findFirst: vi.fn(),
   updateMany: vi.fn(),
   createEvent: vi.fn(),
+  ticketEventFindMany: vi.fn(),
   ticketFindMany: vi.fn(),
   ticketCreate: vi.fn(),
   unitFindFirst: vi.fn(),
@@ -61,6 +62,7 @@ vi.mock("../config/prisma", () => ({
     },
     ticketEvent: {
       create: mocks.createEvent,
+      findMany: mocks.ticketEventFindMany,
     },
     $transaction: async (callback: any) =>
       callback({
@@ -81,6 +83,7 @@ vi.mock("../config/prisma", () => ({
         },
         ticketEvent: {
           create: mocks.createEvent,
+          findMany: mocks.ticketEventFindMany,
         },
       }),
   },
@@ -781,6 +784,734 @@ describe("Role-Based Access Control (RBAC) & Organisation Isolation Tests", () =
 
       expect(res.status).toBe(200);
       expect(res.body.status).toBe("IN_PROGRESS");
+    });
+  });
+});
+
+describe("Core Ticket Lifecycle, Detail, History & Validation Tests", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  describe("Lifecycle Timestamps & Additional Transitions", () => {
+    it("populates resolvedAt when transitioning IN_PROGRESS -> RESOLVED", async () => {
+      mocks.currentAuth = {
+        userId: "tech-1",
+        organisationId: "org-1",
+        role: "TECHNICIAN",
+      };
+      mocks.findFirst.mockResolvedValue({
+        id: "t-1",
+        organisationId: "org-1",
+        status: TicketStatus.IN_PROGRESS,
+        assignedToId: "tech-1",
+      });
+      mocks.updateMany.mockResolvedValue({ count: 1 });
+      mocks.createEvent.mockResolvedValue({});
+
+      const res = await request(app)
+        .patch("/api/v1/tickets/t-1/status")
+        .send({ status: "RESOLVED" });
+
+      expect(res.status).toBe(200);
+      expect(mocks.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: "t-1",
+          organisationId: "org-1",
+          status: TicketStatus.IN_PROGRESS,
+        },
+        data: {
+          status: TicketStatus.RESOLVED,
+          resolvedAt: expect.any(Date),
+        },
+      });
+    });
+
+    it("populates closedAt when transitioning RESOLVED -> CLOSED", async () => {
+      mocks.currentAuth = {
+        userId: "mgr-1",
+        organisationId: "org-1",
+        role: "MANAGER",
+      };
+      mocks.findFirst.mockResolvedValue({
+        id: "t-1",
+        organisationId: "org-1",
+        status: TicketStatus.RESOLVED,
+      });
+      mocks.updateMany.mockResolvedValue({ count: 1 });
+      mocks.createEvent.mockResolvedValue({});
+
+      const res = await request(app)
+        .patch("/api/v1/tickets/t-1/status")
+        .send({ status: "CLOSED" });
+
+      expect(res.status).toBe(200);
+      expect(mocks.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: "t-1",
+          organisationId: "org-1",
+          status: TicketStatus.RESOLVED,
+        },
+        data: {
+          status: TicketStatus.CLOSED,
+          closedAt: expect.any(Date),
+        },
+      });
+    });
+
+    it("allows assigned TECHNICIAN to move IN_PROGRESS -> ON_HOLD -> IN_PROGRESS", async () => {
+      mocks.currentAuth = {
+        userId: "tech-1",
+        organisationId: "org-1",
+        role: "TECHNICIAN",
+      };
+      mocks.findFirst.mockResolvedValueOnce({
+        id: "t-1",
+        organisationId: "org-1",
+        status: TicketStatus.IN_PROGRESS,
+        assignedToId: "tech-1",
+      });
+      mocks.updateMany.mockResolvedValue({ count: 1 });
+      mocks.createEvent.mockResolvedValue({});
+
+      const holdRes = await request(app)
+        .patch("/api/v1/tickets/t-1/status")
+        .send({ status: "ON_HOLD", note: "Waiting for spare part" });
+      expect(holdRes.status).toBe(200);
+
+      mocks.findFirst.mockResolvedValueOnce({
+        id: "t-1",
+        organisationId: "org-1",
+        status: TicketStatus.ON_HOLD,
+        assignedToId: "tech-1",
+      });
+
+      const resumeRes = await request(app)
+        .patch("/api/v1/tickets/t-1/status")
+        .send({ status: "IN_PROGRESS", note: "Part arrived" });
+      expect(resumeRes.status).toBe(200);
+    });
+
+    it("rejects transitions out of CLOSED (400 Bad Request)", async () => {
+      mocks.currentAuth = {
+        userId: "admin-1",
+        organisationId: "org-1",
+        role: "ADMIN",
+      };
+      mocks.findFirst.mockResolvedValue({
+        id: "t-1",
+        organisationId: "org-1",
+        status: TicketStatus.CLOSED,
+      });
+
+      const res = await request(app)
+        .patch("/api/v1/tickets/t-1/status")
+        .send({ status: "IN_PROGRESS" });
+
+      expect(res.status).toBe(400);
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("rejects non-string status note (400 Bad Request)", async () => {
+      mocks.currentAuth = {
+        userId: "admin-1",
+        organisationId: "org-1",
+        role: "ADMIN",
+      };
+
+      const res = await request(app)
+        .patch("/api/v1/tickets/t-1/status")
+        .send({ status: "TRIAGED", note: 123 });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe("Invalid status note");
+    });
+  });
+
+  describe("Temperature-Input & Ticket Field Validation", () => {
+    const baseBody = {
+      propertyId: "prop-1",
+      unitId: "unit-1",
+      title: "Cold storage alarm",
+      description: "Chiller temperature rising",
+    };
+
+    beforeEach(() => {
+      mocks.currentAuth = {
+        userId: "resident-1",
+        organisationId: "org-1",
+        role: "RESIDENT",
+      };
+    });
+
+    it("rejects invalid ticket priority (400)", async () => {
+      const res = await request(app)
+        .post("/api/v1/tickets")
+        .send({ ...baseBody, priority: "CRITICAL" });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe("Invalid ticket priority");
+    });
+
+    it("rejects isTemperatureControlled=true without temperatureZone (400)", async () => {
+      const res = await request(app)
+        .post("/api/v1/tickets")
+        .send({
+          ...baseBody,
+          isTemperatureControlled: true,
+          temperatureZone: "   ",
+          temperatureReading: 4.5,
+        });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe("Temperature zone is required");
+    });
+
+    it("rejects isTemperatureControlled=true with missing or out-of-range temperatureReading (400)", async () => {
+      const missingRes = await request(app)
+        .post("/api/v1/tickets")
+        .send({
+          ...baseBody,
+          isTemperatureControlled: true,
+          temperatureZone: "Zone A",
+        });
+      expect(missingRes.status).toBe(400);
+      expect(missingRes.body.message).toBe("A valid temperature reading is required");
+
+      const outOfRangeRes = await request(app)
+        .post("/api/v1/tickets")
+        .send({
+          ...baseBody,
+          isTemperatureControlled: true,
+          temperatureZone: "Zone A",
+          temperatureReading: 10000,
+        });
+      expect(outOfRangeRes.status).toBe(400);
+      expect(outOfRangeRes.body.message).toBe("A valid temperature reading is required");
+    });
+
+    it("accepts valid temperature-controlled ticket payload (201)", async () => {
+      mocks.unitFindFirst.mockResolvedValue({ id: "unit-1", propertyId: "prop-1" });
+      mocks.ticketCreate.mockResolvedValue({
+        id: "t-temp-1",
+        ...baseBody,
+        isTemperatureControlled: true,
+        temperatureZone: "Zone A",
+        temperatureReading: -18.5,
+      });
+      mocks.createEvent.mockResolvedValue({});
+
+      const res = await request(app)
+        .post("/api/v1/tickets")
+        .send({
+          ...baseBody,
+          priority: TicketPriority.HIGH,
+          isTemperatureControlled: true,
+          temperatureZone: " Zone A ",
+          temperatureReading: -18.5,
+        });
+
+      expect(res.status).toBe(201);
+      expect(mocks.ticketCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            isTemperatureControlled: true,
+            temperatureZone: "Zone A",
+            temperatureReading: -18.5,
+          }),
+        })
+      );
+    });
+
+    it("rejects invalid status filter on GET /api/v1/tickets (400)", async () => {
+      const res = await request(app).get("/api/v1/tickets?status=UNKNOWN");
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe("Invalid ticket status");
+    });
+
+    it("returns 404 on PATCH /assign when technician is unavailable or not found", async () => {
+      mocks.currentAuth = {
+        userId: "admin-1",
+        organisationId: "org-1",
+        role: "ADMIN",
+      };
+      mocks.findFirst.mockResolvedValue({ id: "t-1", status: TicketStatus.TRIAGED });
+      mocks.technicianProfileFindFirst.mockResolvedValue(null);
+
+      const res = await request(app)
+        .patch("/api/v1/tickets/t-1/assign")
+        .send({ technicianId: "tech-unavailable" });
+
+      expect(res.status).toBe(404);
+      expect(res.body.message).toBe("Available technician not found");
+    });
+  });
+
+  describe("GET /api/v1/tickets/:id (Ticket Detail)", () => {
+    it("returns 401 when unauthenticated", async () => {
+      mocks.currentAuth = null;
+      const res = await request(app).get("/api/v1/tickets/t-1");
+      expect(res.status).toBe(401);
+      expect(mocks.findFirst).not.toHaveBeenCalled();
+    });
+
+    it("returns 404 when ticket is missing or belongs to another organisation", async () => {
+      mocks.currentAuth = {
+        userId: "admin-1",
+        organisationId: "org-1",
+        role: "ADMIN",
+      };
+      mocks.findFirst.mockResolvedValue(null);
+
+      const res = await request(app).get("/api/v1/tickets/t-other-org");
+
+      expect(res.status).toBe(404);
+      expect(res.body.message).toBe("Ticket not found");
+      expect(mocks.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: "t-other-org", organisationId: "org-1" },
+        })
+      );
+    });
+
+    it("allows ADMIN and MANAGER to view any organisation ticket (200)", async () => {
+      mocks.currentAuth = {
+        userId: "mgr-1",
+        organisationId: "org-1",
+        role: "MANAGER",
+      };
+      mocks.findFirst.mockResolvedValue({
+        id: "t-1",
+        organisationId: "org-1",
+        createdById: "resident-2",
+        assignedToId: "tech-1",
+      });
+
+      const res = await request(app).get("/api/v1/tickets/t-1");
+      expect(res.status).toBe(200);
+      expect(res.body.ticket.id).toBe("t-1");
+    });
+
+    it("allows RESIDENT to view own ticket (200) and denies another resident's ticket (403)", async () => {
+      mocks.currentAuth = {
+        userId: "resident-1",
+        organisationId: "org-1",
+        role: "RESIDENT",
+      };
+
+      mocks.findFirst.mockResolvedValueOnce({
+        id: "t-own",
+        organisationId: "org-1",
+        createdById: "resident-1",
+        assignedToId: null,
+      });
+      const ownRes = await request(app).get("/api/v1/tickets/t-own");
+      expect(ownRes.status).toBe(200);
+
+      mocks.findFirst.mockResolvedValueOnce({
+        id: "t-other-res",
+        organisationId: "org-1",
+        createdById: "resident-2",
+        assignedToId: null,
+      });
+      const otherRes = await request(app).get("/api/v1/tickets/t-other-res");
+      expect(otherRes.status).toBe(403);
+    });
+
+    it("allows TECHNICIAN to view assigned ticket (200) and denies unassigned/other technician ticket (403)", async () => {
+      mocks.currentAuth = {
+        userId: "tech-1",
+        organisationId: "org-1",
+        role: "TECHNICIAN",
+      };
+
+      mocks.findFirst.mockResolvedValueOnce({
+        id: "t-assigned",
+        organisationId: "org-1",
+        createdById: "resident-1",
+        assignedToId: "tech-1",
+      });
+      const assignedRes = await request(app).get("/api/v1/tickets/t-assigned");
+      expect(assignedRes.status).toBe(200);
+
+      mocks.findFirst.mockResolvedValueOnce({
+        id: "t-unassigned",
+        organisationId: "org-1",
+        createdById: "resident-1",
+        assignedToId: null,
+      });
+      const unassignedRes = await request(app).get("/api/v1/tickets/t-unassigned");
+      expect(unassignedRes.status).toBe(403);
+    });
+  });
+
+  describe("GET /api/v1/tickets/:id/history (Chronological Event History)", () => {
+    it("returns 401 when unauthenticated", async () => {
+      mocks.currentAuth = null;
+      const res = await request(app).get("/api/v1/tickets/t-1/history");
+      expect(res.status).toBe(401);
+      expect(mocks.ticketEventFindMany).not.toHaveBeenCalled();
+    });
+
+    it("returns 404 when ticket belongs to another organisation", async () => {
+      mocks.currentAuth = {
+        userId: "admin-1",
+        organisationId: "org-1",
+        role: "ADMIN",
+      };
+      mocks.findFirst.mockResolvedValue(null);
+
+      const res = await request(app).get("/api/v1/tickets/t-other-org/history");
+      expect(res.status).toBe(404);
+      expect(mocks.ticketEventFindMany).not.toHaveBeenCalled();
+    });
+
+    it("denies RESIDENT viewing another resident's ticket history (403) and TECHNICIAN viewing unassigned history (403)", async () => {
+      mocks.currentAuth = {
+        userId: "resident-1",
+        organisationId: "org-1",
+        role: "RESIDENT",
+      };
+      mocks.findFirst.mockResolvedValueOnce({
+        id: "t-2",
+        createdById: "resident-2",
+        assignedToId: null,
+      });
+      const resForbidden = await request(app).get("/api/v1/tickets/t-2/history");
+      expect(resForbidden.status).toBe(403);
+      expect(mocks.ticketEventFindMany).not.toHaveBeenCalled();
+
+      mocks.currentAuth = {
+        userId: "tech-1",
+        organisationId: "org-1",
+        role: "TECHNICIAN",
+      };
+      mocks.findFirst.mockResolvedValueOnce({
+        id: "t-3",
+        createdById: "resident-1",
+        assignedToId: "tech-2",
+      });
+      const techForbidden = await request(app).get("/api/v1/tickets/t-3/history");
+      expect(techForbidden.status).toBe(403);
+      expect(mocks.ticketEventFindMany).not.toHaveBeenCalled();
+    });
+
+    it("returns chronological history (asc) scoped by organisationId for authorized roles (200)", async () => {
+      mocks.currentAuth = {
+        userId: "resident-1",
+        organisationId: "org-1",
+        role: "RESIDENT",
+      };
+      mocks.findFirst.mockResolvedValue({
+        id: "t-1",
+        createdById: "resident-1",
+        assignedToId: "tech-1",
+      });
+      mocks.ticketEventFindMany.mockResolvedValue([
+        { id: "ev-1", fromStatus: null, toStatus: TicketStatus.NEW },
+        { id: "ev-2", fromStatus: TicketStatus.NEW, toStatus: TicketStatus.TRIAGED },
+      ]);
+
+      const res = await request(app).get("/api/v1/tickets/t-1/history");
+
+      expect(res.status).toBe(200);
+      expect(res.body.count).toBe(2);
+      expect(res.body.events).toHaveLength(2);
+      expect(mocks.ticketEventFindMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { ticketId: "t-1", organisationId: "org-1" },
+          orderBy: { createdAt: "asc" },
+        })
+      );
+    });
+  });
+
+  describe("Configurable Reopen Window (RESOLVED -> IN_PROGRESS)", () => {
+    const originalWindowEnv = process.env.TICKET_REOPEN_WINDOW_HOURS;
+    const fixedNow = new Date("2026-12-03T12:00:00.000Z");
+
+    beforeEach(() => {
+      delete process.env.TICKET_REOPEN_WINDOW_HOURS;
+      vi.useFakeTimers();
+      vi.setSystemTime(fixedNow);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      if (originalWindowEnv === undefined) {
+        delete process.env.TICKET_REOPEN_WINDOW_HOURS;
+      } else {
+        process.env.TICKET_REOPEN_WINDOW_HOURS = originalWindowEnv;
+      }
+    });
+
+    it("allows ADMIN to reopen RESOLVED ticket within 72h, clearing resolvedAt and recording TicketEvent", async () => {
+      const resolvedAt = new Date(fixedNow.getTime() - 2 * 60 * 60 * 1000);
+      mocks.currentAuth = {
+        userId: "admin-1",
+        organisationId: "org-1",
+        role: "ADMIN",
+      };
+      mocks.findFirst.mockResolvedValue({
+        id: "t-1",
+        organisationId: "org-1",
+        createdById: "resident-1",
+        assignedToId: "tech-1",
+        status: TicketStatus.RESOLVED,
+        resolvedAt,
+      });
+      mocks.updateMany.mockResolvedValue({ count: 1 });
+      mocks.createEvent.mockResolvedValue({});
+
+      const res = await request(app)
+        .patch("/api/v1/tickets/t-1/status")
+        .send({ status: "IN_PROGRESS", note: "Issue recurred" });
+
+      expect(res.status).toBe(200);
+      expect(res.body.status).toBe("IN_PROGRESS");
+      expect(mocks.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: "t-1",
+          organisationId: "org-1",
+          status: TicketStatus.RESOLVED,
+          resolvedAt,
+        },
+        data: {
+          status: TicketStatus.IN_PROGRESS,
+          resolvedAt: null,
+        },
+      });
+      expect(mocks.createEvent).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          organisationId: "org-1",
+          ticketId: "t-1",
+          actorId: "admin-1",
+          fromStatus: TicketStatus.RESOLVED,
+          toStatus: TicketStatus.IN_PROGRESS,
+          note: "Issue recurred",
+        }),
+      });
+    });
+
+    it("allows MANAGER and creator RESIDENT to reopen within window, and denies other RESIDENT", async () => {
+      const resolvedAt = new Date(fixedNow.getTime() - 10 * 60 * 60 * 1000);
+      mocks.updateMany.mockResolvedValue({ count: 1 });
+      mocks.createEvent.mockResolvedValue({});
+
+      mocks.currentAuth = {
+        userId: "mgr-1",
+        organisationId: "org-1",
+        role: "MANAGER",
+      };
+      mocks.findFirst.mockResolvedValueOnce({
+        id: "t-1",
+        organisationId: "org-1",
+        createdById: "resident-1",
+        assignedToId: "tech-1",
+        status: TicketStatus.RESOLVED,
+        resolvedAt,
+      });
+      const mgrRes = await request(app)
+        .patch("/api/v1/tickets/t-1/status")
+        .send({ status: "IN_PROGRESS" });
+      expect(mgrRes.status).toBe(200);
+
+      mocks.currentAuth = {
+        userId: "resident-1",
+        organisationId: "org-1",
+        role: "RESIDENT",
+      };
+      mocks.findFirst.mockResolvedValueOnce({
+        id: "t-1",
+        organisationId: "org-1",
+        createdById: "resident-1",
+        assignedToId: "tech-1",
+        status: TicketStatus.RESOLVED,
+        resolvedAt,
+      });
+      const ownRes = await request(app)
+        .patch("/api/v1/tickets/t-1/status")
+        .send({ status: "IN_PROGRESS" });
+      expect(ownRes.status).toBe(200);
+
+      mocks.currentAuth = {
+        userId: "resident-2",
+        organisationId: "org-1",
+        role: "RESIDENT",
+      };
+      mocks.findFirst.mockResolvedValueOnce({
+        id: "t-1",
+        organisationId: "org-1",
+        createdById: "resident-1",
+        assignedToId: "tech-1",
+        status: TicketStatus.RESOLVED,
+        resolvedAt,
+      });
+      const otherRes = await request(app)
+        .patch("/api/v1/tickets/t-1/status")
+        .send({ status: "IN_PROGRESS" });
+      expect(otherRes.status).toBe(403);
+    });
+
+    it("denies RESIDENT from moving ASSIGNED -> IN_PROGRESS (403) and TECHNICIAN from reopening RESOLVED -> IN_PROGRESS (403)", async () => {
+      mocks.currentAuth = {
+        userId: "resident-1",
+        organisationId: "org-1",
+        role: "RESIDENT",
+      };
+      mocks.findFirst.mockResolvedValueOnce({
+        id: "t-1",
+        organisationId: "org-1",
+        createdById: "resident-1",
+        assignedToId: "tech-1",
+        status: TicketStatus.ASSIGNED,
+      });
+      const resAssigned = await request(app)
+        .patch("/api/v1/tickets/t-1/status")
+        .send({ status: "IN_PROGRESS" });
+      expect(resAssigned.status).toBe(403);
+
+      mocks.currentAuth = {
+        userId: "tech-1",
+        organisationId: "org-1",
+        role: "TECHNICIAN",
+      };
+      mocks.findFirst.mockResolvedValueOnce({
+        id: "t-1",
+        organisationId: "org-1",
+        createdById: "resident-1",
+        assignedToId: "tech-1",
+        status: TicketStatus.RESOLVED,
+        resolvedAt: new Date(fixedNow.getTime() - 1000),
+      });
+      const techReopen = await request(app)
+        .patch("/api/v1/tickets/t-1/status")
+        .send({ status: "IN_PROGRESS" });
+      expect(techReopen.status).toBe(403);
+      expect(techReopen.body.message).toBe(
+        "Technicians cannot reopen resolved tickets"
+      );
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("allows exact boundary (72h) and rejects expired window (72h + 1ms)", async () => {
+      const exactBoundary = new Date(fixedNow.getTime() - 72 * 60 * 60 * 1000);
+      const expiredByOneMs = new Date(
+        fixedNow.getTime() - (72 * 60 * 60 * 1000 + 1)
+      );
+
+      mocks.currentAuth = {
+        userId: "resident-1",
+        organisationId: "org-1",
+        role: "RESIDENT",
+      };
+      mocks.findFirst.mockResolvedValueOnce({
+        id: "t-1",
+        organisationId: "org-1",
+        createdById: "resident-1",
+        assignedToId: "tech-1",
+        status: TicketStatus.RESOLVED,
+        resolvedAt: exactBoundary,
+      });
+      mocks.updateMany.mockResolvedValue({ count: 1 });
+      mocks.createEvent.mockResolvedValue({});
+
+      const exactRes = await request(app)
+        .patch("/api/v1/tickets/t-1/status")
+        .send({ status: "IN_PROGRESS" });
+      expect(exactRes.status).toBe(200);
+
+      mocks.findFirst.mockResolvedValueOnce({
+        id: "t-1",
+        organisationId: "org-1",
+        createdById: "resident-1",
+        assignedToId: "tech-1",
+        status: TicketStatus.RESOLVED,
+        resolvedAt: expiredByOneMs,
+      });
+      const expiredRes = await request(app)
+        .patch("/api/v1/tickets/t-1/status")
+        .send({ status: "IN_PROGRESS" });
+      expect(expiredRes.status).toBe(400);
+      expect(expiredRes.body.message).toBe("Ticket reopen window has expired");
+    });
+
+    it("rejects reopen when resolvedAt is null (400) or ticket is CLOSED (400)", async () => {
+      mocks.currentAuth = {
+        userId: "admin-1",
+        organisationId: "org-1",
+        role: "ADMIN",
+      };
+
+      mocks.findFirst.mockResolvedValueOnce({
+        id: "t-null",
+        organisationId: "org-1",
+        createdById: "resident-1",
+        status: TicketStatus.RESOLVED,
+        resolvedAt: null,
+      });
+      const nullRes = await request(app)
+        .patch("/api/v1/tickets/t-null/status")
+        .send({ status: "IN_PROGRESS" });
+      expect(nullRes.status).toBe(400);
+      expect(nullRes.body.message).toBe(
+        "Ticket cannot be reopened without a resolved timestamp"
+      );
+
+      mocks.findFirst.mockResolvedValueOnce({
+        id: "t-closed",
+        organisationId: "org-1",
+        createdById: "resident-1",
+        status: TicketStatus.CLOSED,
+        resolvedAt: new Date(fixedNow.getTime() - 1000),
+      });
+      const closedRes = await request(app)
+        .patch("/api/v1/tickets/t-closed/status")
+        .send({ status: "IN_PROGRESS" });
+      expect(closedRes.status).toBe(400);
+      expect(closedRes.body.message).toBe("Invalid ticket status transition");
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("rejects reopening with 500 when TICKET_REOPEN_WINDOW_HOURS is invalid", async () => {
+      process.env.TICKET_REOPEN_WINDOW_HOURS = "0";
+      mocks.currentAuth = {
+        userId: "admin-1",
+        organisationId: "org-1",
+        role: "ADMIN",
+      };
+      mocks.findFirst.mockResolvedValue({
+        id: "t-1",
+        organisationId: "org-1",
+        createdById: "resident-1",
+        status: TicketStatus.RESOLVED,
+        resolvedAt: new Date(fixedNow.getTime() - 1000),
+      });
+
+      const res = await request(app)
+        .patch("/api/v1/tickets/t-1/status")
+        .send({ status: "IN_PROGRESS" });
+
+      expect(res.status).toBe(500);
+      expect(res.body.message).toBe("Ticket reopen configuration is invalid");
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+      expect(mocks.createEvent).not.toHaveBeenCalled();
+    });
+
+    it("returns 404 on cross-organisation reopen attempt", async () => {
+      mocks.currentAuth = {
+        userId: "resident-1",
+        organisationId: "org-1",
+        role: "RESIDENT",
+      };
+      mocks.findFirst.mockResolvedValue(null);
+
+      const res = await request(app)
+        .patch("/api/v1/tickets/t-org-b/status")
+        .send({ status: "IN_PROGRESS" });
+
+      expect(res.status).toBe(404);
+      expect(res.body.message).toBe("Ticket not found");
     });
   });
 });
