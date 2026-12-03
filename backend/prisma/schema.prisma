@@ -30,6 +30,10 @@ enum TicketPriority {
   HIGH
   URGENT
 }
+enum CommentVisibility {
+  PUBLIC
+  INTERNAL
+}
 
 model Organisation {
   organisationId String   @id @default(cuid())
@@ -57,6 +61,8 @@ model User {
   createdTickets  Ticket[]           @relation("TicketCreator")
   assignedTickets Ticket[]           @relation("TicketAssignee")
   ticketEvents    TicketEvent[]      @relation("TicketEventActor")
+  comments        Comment[]          @relation("CommentAuthor")
+  watchedTickets  Watcher[]
 
   @@unique([organisationId, email])
   @@unique([organisationId, id])
@@ -156,6 +162,8 @@ model Ticket {
   assignedTo User? @relation("TicketAssignee", fields: [organisationId, assignedToId], references: [organisationId, id])
 
   events TicketEvent[]
+  comments Comment[]
+  watchers Watcher[]
 
   @@unique([organisationId, id])
   @@index([organisationId, status])
@@ -180,4 +188,34 @@ model TicketEvent {
 
   @@index([organisationId, ticketId, createdAt])
   @@index([organisationId, actorId])
+}
+
+model Comment {
+  id             String @id @default(cuid())
+  organisationId String
+  ticketId       String
+  authorUserId   String
+  visibility     CommentVisibility
+  body               String
+  temperatureReading Decimal? @db.Decimal(6, 2)
+  createdAt          DateTime @default(now())
+
+  ticket Ticket @relation(fields: [organisationId, ticketId], references: [organisationId, id])
+  author User   @relation("CommentAuthor", fields: [organisationId, authorUserId], references: [organisationId, id])
+
+  @@index([organisationId, ticketId, createdAt])
+  @@index([organisationId, authorUserId])
+}
+
+model Watcher {
+  organisationId String
+  ticketId       String
+  userId         String
+  createdAt      DateTime @default(now())
+
+  ticket Ticket @relation(fields: [organisationId, ticketId], references: [organisationId, id])
+  user   User   @relation(fields: [organisationId, userId], references: [organisationId, id])
+
+  @@id([organisationId, ticketId, userId])
+  @@index([organisationId, userId])
 }
