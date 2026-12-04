@@ -65,6 +65,7 @@ model User {
   ticketEvents    TicketEvent[]      @relation("TicketEventActor")
   ticketComments  TicketComment[]    @relation("TicketCommentAuthor")
   watchedTickets Watcher[]
+  mergedTickets Ticket[] @relation("TicketMergedBy")
 
   @@unique([organisationId, email])
   @@unique([organisationId, id])
@@ -201,6 +202,12 @@ model Ticket {
   updatedAt  DateTime  @updatedAt
   resolvedAt DateTime?
   closedAt   DateTime?
+  mergedIntoTicketId String?
+  mergedAt DateTime?
+  mergedById String?
+  mergedInto Ticket? @relation("TicketMerge", fields: [organisationId, mergedIntoTicketId], references: [organisationId, id], onDelete: Restrict)
+  mergedDuplicates Ticket[] @relation("TicketMerge")
+  mergedBy User? @relation("TicketMergedBy", fields: [organisationId, mergedById], references: [organisationId, id], onDelete: Restrict)
 
   organisation Organisation @relation(fields: [organisationId], references: [organisationId])
   property     Property     @relation(fields: [organisationId, propertyId], references: [organisationId, id])
@@ -219,6 +226,7 @@ model Ticket {
   @@index([organisationId, status])
   @@index([organisationId, assignedToId])
   @@index([organisationId, requiredSkillId])
+  @@index([organisationId, mergedIntoTicketId])
   @@index([organisationId, createdAt])
 }
 

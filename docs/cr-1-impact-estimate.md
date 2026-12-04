@@ -2,7 +2,7 @@
 
 **Project:** DeskOps – Phase 1 Ticketing Core  
 **Related Requirement:** CR-1 (`docs/technical-design.md` §12, AC-1.4)  
-**Status:** Design & impact estimate prepared; implementation pending combined branch validation
+**Status:** Backend implementation prepared on isolated CR-1 branch; CI and review pending
 
 ---
 

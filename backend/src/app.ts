@@ -1,3 +1,4 @@
+import mergeRoutes from "./routes/merge.routes";
 import ticketRoutes from "./routes/ticket.routes";
 import commentRoutes from "./routes/comment.routes";
 import watcherRoutes from "./routes/watcher.routes";
@@ -32,6 +33,7 @@ app.use(express.json());
 
 app.use("/api/v1", authRoutes);
 app.use("/api/v1", ticketRoutes);
+app.use("/api/v1", mergeRoutes);
 app.use("/api/v1", technicianRoutes);
 app.use("/api/v1", commentRoutes);
 app.use("/api/v1", watcherRoutes);
