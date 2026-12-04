@@ -7,7 +7,10 @@ import {mkdtemp,writeFile,readFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {prisma} from "../config/prisma";
+import {logger} from "../config/logger";
+import {captureExceptionWithContext,initSentry} from "../config/sentry";
 import {redisConnection,verifiedBytes,putPrivate} from "../services/attachment-storage";
+initSentry();
 const worker=new Worker<{id:string;organisationId:string}>("attachments",async job=>{
  const {id,organisationId}=job.data;
  const a=await prisma.attachment.findFirst({where:{id,organisationId,state:"QUEUED"}});if(!a)return;
@@ -21,6 +24,6 @@ const worker=new Worker<{id:string;organisationId:string}>("attachments",async j
  const key=a.objectKey+"/thumbnail.jpg";await putPrivate(key,thumb,"image/jpeg");
  await prisma.attachment.updateMany({where:{id,organisationId,state:"QUEUED"},data:{state:"READY",thumbnailKey:key}});
 },{connection:redisConnection(),concurrency:2});
-worker.on("failed",(job,error)=>{console.error("Attachment job failed",job?.id,error.message);if(job&&job.attemptsMade>=(job.opts.attempts||1))void prisma.attachment.updateMany({where:{id:job.data.id,organisationId:job.data.organisationId,state:"QUEUED"},data:{state:"FAILED"}}).catch(console.error);});
-worker.on("error",console.error);
+worker.on("failed",(job,error)=>{logger.error({err:error,jobId:job?.id,organisationId:job?.data?.organisationId},"Attachment job failed");captureExceptionWithContext(error,{organisationId:job?.data?.organisationId});if(job&&job.attemptsMade>=(job.opts.attempts||1))void prisma.attachment.updateMany({where:{id:job.data.id,organisationId:job.data.organisationId,state:"QUEUED"},data:{state:"FAILED"}}).catch((err)=>logger.error({err},"Failed updating attachment state"));});
+worker.on("error",(err)=>logger.error({err},"Attachment worker error"));
 for(const signal of ["SIGTERM","SIGINT"] as const)process.once(signal,()=>{void worker.close().then(()=>prisma.$disconnect());});

@@ -12,6 +12,7 @@ import helmet from "helmet";
 import healthRoutes from "./routes/health.routes";
 import authRoutes from "./routes/auth.routes";
 import { requestIdMiddleware } from "./middleware/request-id.middleware";
+import { httpLoggerMiddleware } from "./config/logger";
 import { globalErrorHandler, notFoundHandler } from "./middleware/error-handler";
 import { openApiSpec } from "./docs/openapi";
 
@@ -34,6 +35,7 @@ const corsOptions: CorsOptions = {
 };
 
 app.use(requestIdMiddleware);
+app.use(httpLoggerMiddleware);
 app.use(
   helmet({
     contentSecurityPolicy: false,

@@ -1,6 +1,8 @@
 import http from "node:http";
 import { NextFunction, Request, Response } from "express";
 import { ZodError } from "zod";
+import { logger } from "../config/logger";
+import { captureExceptionWithContext } from "../config/sentry";
 
 export const ErrorCode = {
   VALIDATION_ERROR: "VALIDATION_ERROR",
@@ -208,6 +210,25 @@ export function globalErrorHandler(
     return;
   }
 
-  console.error("Unhandled Express error:", err);
+  const requestId =
+    typeof res.locals.requestId === "string" ? res.locals.requestId : "unknown";
+  const auth = res.locals.auth as
+    | { organisationId?: string; userId?: string }
+    | undefined;
+
+  logger.error(
+    {
+      err,
+      requestId,
+      ...(auth?.organisationId ? { organisationId: auth.organisationId } : {}),
+      ...(auth?.userId ? { userId: auth.userId } : {}),
+    },
+    "Unhandled Express error"
+  );
+  captureExceptionWithContext(err, {
+    requestId,
+    organisationId: auth?.organisationId,
+    userId: auth?.userId,
+  });
   sendError(res, 500, ErrorCode.INTERNAL_ERROR, "Internal server error");
 }
