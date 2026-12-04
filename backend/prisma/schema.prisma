@@ -63,6 +63,7 @@ model User {
   assignedTickets Ticket[]           @relation("TicketAssignee")
   ticketEvents    TicketEvent[]      @relation("TicketEventActor")
   ticketComments  TicketComment[]    @relation("TicketCommentAuthor")
+  watchedTickets Watcher[]
 
   @@unique([organisationId, email])
   @@unique([organisationId, id])
@@ -163,6 +164,7 @@ model Ticket {
 
   events   TicketEvent[]
   comments TicketComment[]
+  watchers Watcher[]
 
   @@unique([organisationId, id])
   @@index([organisationId, status])
@@ -196,6 +198,7 @@ model TicketComment {
   authorId       String
   body           String
   visibility     CommentVisibility @default(PUBLIC)
+  temperatureReading Decimal? @db.Decimal(6, 2)
   createdAt      DateTime          @default(now())
 
   ticket Ticket @relation(fields: [organisationId, ticketId], references: [organisationId, id])
@@ -205,4 +208,15 @@ model TicketComment {
   @@unique([organisationId, id])
   @@index([organisationId, ticketId, createdAt])
   @@index([organisationId, authorId])
+}
+
+model Watcher {
+  organisationId String
+  ticketId String
+  userId String
+  createdAt DateTime @default(now())
+  ticket Ticket @relation(fields: [organisationId, ticketId], references: [organisationId, id])
+  user User @relation(fields: [organisationId, userId], references: [organisationId, id])
+  @@id([organisationId, ticketId, userId])
+  @@index([organisationId, userId])
 }
