@@ -6,6 +6,7 @@ import commentRoutes from "./routes/comment.routes";
 import watcherRoutes from "./routes/watcher.routes";
 import technicianRoutes from "./routes/technician.routes";
 import emailRoutes from "./routes/email.routes";
+import adminRoutes from "./routes/admin.routes";
 import express, { Express } from "express";
 import cors, { CorsOptions } from "cors";
 import helmet from "helmet";
@@ -69,6 +70,7 @@ app.use("/api/v1", technicianRoutes);
 app.use("/api/v1", commentRoutes);
 app.use("/api/v1", watcherRoutes);
 app.use("/api/v1", emailRoutes);
+app.use("/api/v1", adminRoutes);
 
 // Base health check endpoints (/health, /ready)
 app.use(healthRoutes);

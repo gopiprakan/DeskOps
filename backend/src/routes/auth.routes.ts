@@ -3,6 +3,8 @@ import { Router, Request, Response } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "../config/prisma";
+import { getRequestId } from "../middleware/request-id.middleware";
+import { recordAuditLog } from "../services/audit.service";
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   issueRefreshToken,
@@ -93,6 +95,16 @@ router.post("/auth/login", async (req: Request, res: Response) => {
       userId: user.id,
     });
 
+    await recordAuditLog({
+      organisationId: user.organisationId,
+      actorId: user.id,
+      actorRole: user.role,
+      action: "AUTH_LOGIN_SUCCESS",
+      entityType: "User",
+      entityId: user.id,
+      requestId: getRequestId(req, res),
+    });
+
     res.status(200).json({
       message: "Login successful",
       accessToken,
@@ -166,6 +178,14 @@ router.post("/auth/refresh", async (req: Request, res: Response) => {
     }
 
     if (result.type === "REUSE_DETECTED") {
+      await recordAuditLog({
+        organisationId: result.organisationId,
+        actorId: result.userId,
+        action: "AUTH_REFRESH_REUSE_REVOKED",
+        entityType: "RefreshTokenFamily",
+        entityId: result.familyId,
+        requestId: getRequestId(req, res),
+      });
       res.status(401).json({
         message: "Refresh token reuse detected; session revoked",
       });
@@ -226,6 +246,20 @@ router.post("/auth/logout", authenticate, async (req: Request, res: Response) =>
       });
       return;
     }
+
+    await recordAuditLog({
+      organisationId: auth.organisationId,
+      actorId: auth.userId,
+      actorRole: auth.role,
+      action: "AUTH_LOGOUT",
+      entityType: "User",
+      entityId: auth.userId,
+      requestId: getRequestId(req, res),
+      metadata: {
+        revokedSessions: result.revokedCount,
+        allSessions: Boolean(parsed.data.allSessions || !parsed.data.refreshToken),
+      },
+    });
 
     res.status(200).json({
       message: "Logged out successfully",

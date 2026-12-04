@@ -58,6 +58,7 @@ model Organisation {
   skills             Skill[]
   inboundEmails      InboundEmailMessage[]
   idempotencyRecords IdempotencyRecord[]
+  auditLogs          AuditLog[]
 }
 
 model User {
@@ -367,4 +368,23 @@ model RefreshToken {
   @@index([organisationId, userId])
   @@index([familyId])
   @@index([expiresAt])
+}
+
+model AuditLog {
+  id             String   @id @default(cuid())
+  organisationId String
+  actorId        String?
+  actorRole      String?
+  action         String
+  entityType     String
+  entityId       String
+  requestId      String?
+  metadata       Json?
+  createdAt      DateTime @default(now())
+
+  organisation Organisation @relation(fields: [organisationId], references: [organisationId])
+
+  @@index([organisationId, createdAt])
+  @@index([organisationId, action, createdAt])
+  @@index([organisationId, entityType, entityId])
 }

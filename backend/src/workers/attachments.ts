@@ -1,5 +1,5 @@
 import "dotenv/config";
-import {Worker} from "bullmq";
+import {Queue,Worker} from "bullmq";
 import sharp from "sharp";
 import {execFile} from "node:child_process";
 import {promisify} from "node:util";
@@ -24,6 +24,6 @@ const worker=new Worker<{id:string;organisationId:string}>("attachments",async j
  const key=a.objectKey+"/thumbnail.jpg";await putPrivate(key,thumb,"image/jpeg");
  await prisma.attachment.updateMany({where:{id,organisationId,state:"QUEUED"},data:{state:"READY",thumbnailKey:key}});
 },{connection:redisConnection(),concurrency:2});
-worker.on("failed",(job,error)=>{logger.error({err:error,jobId:job?.id,organisationId:job?.data?.organisationId},"Attachment job failed");captureExceptionWithContext(error,{organisationId:job?.data?.organisationId});if(job&&job.attemptsMade>=(job.opts.attempts||1))void prisma.attachment.updateMany({where:{id:job.data.id,organisationId:job.data.organisationId,state:"QUEUED"},data:{state:"FAILED"}}).catch((err)=>logger.error({err},"Failed updating attachment state"));});
+worker.on("failed",(job,error)=>{logger.error({err:error,jobId:job?.id,organisationId:job?.data?.organisationId},"Attachment job failed");captureExceptionWithContext(error,{organisationId:job?.data?.organisationId});if(job&&job.attemptsMade>=(job.opts.attempts||1)){void prisma.attachment.updateMany({where:{id:job.data.id,organisationId:job.data.organisationId,state:"QUEUED"},data:{state:"FAILED"}}).catch((err)=>logger.error({err},"Failed updating attachment state"));const dlq=new Queue("attachments-dlq",{connection:redisConnection()});void dlq.add("thumbnail-dlq",{id:job.data.id,organisationId:job.data.organisationId,originalJobId:job.id,failedReason:error.message},{removeOnComplete:false,removeOnFail:false}).catch((err)=>logger.error({err},"Failed moving job to attachments-dlq")).finally(()=>void dlq.close());}});
 worker.on("error",(err)=>logger.error({err},"Attachment worker error"));
 for(const signal of ["SIGTERM","SIGINT"] as const)process.once(signal,()=>{void worker.close().then(()=>prisma.$disconnect());});

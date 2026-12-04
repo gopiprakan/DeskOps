@@ -4,6 +4,8 @@ import { z } from "zod";
 import { prisma } from "../config/prisma";
 import { authenticate, requireRole, AuthUser } from "../middleware/auth.middleware";
 import { idempotencyMiddleware } from "../middleware/idempotency.middleware";
+import { getRequestId } from "../middleware/request-id.middleware";
+import { recordAuditLog } from "../services/audit.service";
 import { emitTicketMerged } from "../realtime/socket";
 
 const router = Router();
@@ -52,6 +54,21 @@ router.post("/tickets/:id/merge", authenticate, requireRole(UserRole.ADMIN, User
       targetAssignedToId: result.targetAssignedToId,
       duplicateCreatedById: result.duplicateCreatedById,
       duplicateAssignedToId: result.duplicateAssignedToId,
+    });
+    await recordAuditLog({
+      organisationId,
+      actorId: auth.userId,
+      actorRole: auth.role,
+      action: "TICKET_MERGED",
+      entityType: "Ticket",
+      entityId: result.targetTicketId,
+      requestId: getRequestId(req, res),
+      metadata: {
+        duplicateTicketId: result.duplicateTicketId,
+        commentsTransferred: result.commentsTransferred,
+        watchersTransferred: result.watchersTransferred,
+        watchersDeduplicated: result.watchersDeduplicated,
+      },
     });
     res.status(200).json({
       message:"Tickets merged successfully",

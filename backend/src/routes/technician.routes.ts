@@ -4,6 +4,8 @@ import { z } from "zod";
 import { prisma } from "../config/prisma";
 import { AuthUser, authenticate, requireRole } from "../middleware/auth.middleware";
 import { idempotencyMiddleware } from "../middleware/idempotency.middleware";
+import { getRequestId } from "../middleware/request-id.middleware";
+import { recordAuditLog } from "../services/audit.service";
 
 const router = Router();
 
@@ -76,6 +78,17 @@ router.post(
           organisationId: auth.organisationId,
           name: trimmedName,
         },
+      });
+
+      await recordAuditLog({
+        organisationId: auth.organisationId,
+        actorId: auth.userId,
+        actorRole: auth.role,
+        action: "SKILL_CREATED",
+        entityType: "Skill",
+        entityId: skill.id,
+        requestId: getRequestId(req, res),
+        metadata: { name: skill.name },
       });
 
       res.status(201).json({
@@ -236,6 +249,17 @@ router.post(
         },
       });
 
+      await recordAuditLog({
+        organisationId: auth.organisationId,
+        actorId: auth.userId,
+        actorRole: auth.role,
+        action: "TECHNICIAN_SKILL_ADDED",
+        entityType: "TechnicianSkill",
+        entityId: technicianSkill.id,
+        requestId: getRequestId(req, res),
+        metadata: { technicianUserId: userId, skillId: skill.id },
+      });
+
       res.status(201).json({
         message: "Technician skill added successfully",
         technicianSkill,
@@ -288,6 +312,17 @@ router.delete(
         res.status(404).json({ message: "Technician skill not found" });
         return;
       }
+
+      await recordAuditLog({
+        organisationId: auth.organisationId,
+        actorId: auth.userId,
+        actorRole: auth.role,
+        action: "TECHNICIAN_SKILL_REMOVED",
+        entityType: "TechnicianSkill",
+        entityId: `${userId}:${skillId}`,
+        requestId: getRequestId(req, res),
+        metadata: { technicianUserId: userId, skillId },
+      });
 
       res.status(200).json({ message: "Technician skill removed successfully" });
     } catch (error) {
@@ -358,6 +393,17 @@ router.post(
         },
       });
 
+      await recordAuditLog({
+        organisationId: auth.organisationId,
+        actorId: auth.userId,
+        actorRole: auth.role,
+        action: "TECHNICIAN_COVERAGE_ADDED",
+        entityType: "TechnicianPropertyCoverage",
+        entityId: coverage.id,
+        requestId: getRequestId(req, res),
+        metadata: { technicianUserId: userId, propertyId: property.id },
+      });
+
       res.status(201).json({
         message: "Technician property coverage added successfully",
         coverage,
@@ -412,6 +458,17 @@ router.delete(
         res.status(404).json({ message: "Technician property coverage not found" });
         return;
       }
+
+      await recordAuditLog({
+        organisationId: auth.organisationId,
+        actorId: auth.userId,
+        actorRole: auth.role,
+        action: "TECHNICIAN_COVERAGE_REMOVED",
+        entityType: "TechnicianPropertyCoverage",
+        entityId: `${userId}:${propertyId}`,
+        requestId: getRequestId(req, res),
+        metadata: { technicianUserId: userId, propertyId },
+      });
 
       res.status(200).json({
         message: "Technician property coverage removed successfully",

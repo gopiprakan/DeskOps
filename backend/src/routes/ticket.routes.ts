@@ -9,6 +9,8 @@ import {
 } from "../config/ticket-lifecycle";
 import { AuthUser, authenticate, requireRole } from "../middleware/auth.middleware";
 import { idempotencyMiddleware } from "../middleware/idempotency.middleware";
+import { getRequestId } from "../middleware/request-id.middleware";
+import { recordAuditLog } from "../services/audit.service";
 import {
   emitTicketAssigned,
   emitTicketCreated,
@@ -691,6 +693,19 @@ router.patch(
         technician: result.technician,
       });
 
+      await recordAuditLog({
+        organisationId: auth.organisationId,
+        actorId: auth.userId,
+        actorRole: auth.role,
+        action: "TICKET_ASSIGNED",
+        entityType: "Ticket",
+        entityId: ticketId,
+        requestId: getRequestId(req, res),
+        metadata: {
+          technicianId: result.technician.id,
+        },
+      });
+
       res.status(200).json({
         message: "Technician assigned successfully",
         technician: result.technician,
@@ -927,6 +942,25 @@ router.patch(
         actorId: auth.userId,
         note: note?.trim(),
       });
+
+      if (
+        auth.role === UserRole.ADMIN ||
+        auth.role === UserRole.MANAGER
+      ) {
+        await recordAuditLog({
+          organisationId: auth.organisationId,
+          actorId: auth.userId,
+          actorRole: auth.role,
+          action: "TICKET_STATUS_UPDATED",
+          entityType: "Ticket",
+          entityId: ticketId,
+          requestId: getRequestId(req, res),
+          metadata: {
+            fromStatus: result.fromStatus,
+            toStatus: result.toStatus,
+          },
+        });
+      }
 
       res.status(200).json({
         message: "Ticket status updated successfully",
