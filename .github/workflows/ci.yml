@@ -98,3 +98,8 @@ jobs:
         env:
           DATABASE_URL: "postgresql://deskops:deskops_dev@localhost:5432/deskops?schema=public"
         run: npm test
+
+      - name: Verify populated database upgrade and real API integration
+        env:
+          UPGRADE_TEST_DATABASE_URL: "postgresql://deskops:deskops_dev@localhost:5432/deskops?schema=upgrade_ci"
+        run: npx tsx src/scripts/test-comments-watchers-upgrade.ts
