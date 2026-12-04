@@ -25,6 +25,8 @@ export async function cleanTestDatabase(): Promise<void> {
 
   await prisma.$executeRawUnsafe(`
     TRUNCATE TABLE
+      "InboundEmailMessage",
+      "Attachment",
       "Watcher",
       "TicketComment",
       "TicketEvent",

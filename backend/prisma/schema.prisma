@@ -36,16 +36,22 @@ enum CommentVisibility {
   INTERNAL
 }
 
+enum InboundEmailAction {
+  TICKET_CREATED
+  COMMENT_ADDED
+}
+
 model Organisation {
   organisationId String   @id @default(cuid())
   name           String
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  users      User[]
-  properties Property[]
-  tickets    Ticket[]
-  skills     Skill[]
+  users         User[]
+  properties    Property[]
+  tickets       Ticket[]
+  skills        Skill[]
+  inboundEmails InboundEmailMessage[]
 }
 
 model User {
@@ -219,10 +225,11 @@ model Ticket {
   assignedTo    User?  @relation("TicketAssignee", fields: [organisationId, assignedToId], references: [organisationId, id])
   requiredSkill Skill? @relation(fields: [organisationId, requiredSkillId], references: [organisationId, id])
 
-  events   TicketEvent[]
-  comments TicketComment[]
-  watchers Watcher[]
-  attachments Attachment[]
+  events        TicketEvent[]
+  comments      TicketComment[]
+  watchers      Watcher[]
+  attachments   Attachment[]
+  inboundEmails InboundEmailMessage[]
 
   @@unique([organisationId, id])
   @@index([organisationId, status])
@@ -261,8 +268,9 @@ model TicketComment {
   temperatureReading Decimal? @db.Decimal(6, 2)
   createdAt      DateTime          @default(now())
 
-  ticket Ticket @relation(fields: [organisationId, ticketId], references: [organisationId, id])
-  author User   @relation("TicketCommentAuthor", fields: [organisationId, authorId], references: [organisationId, id])
+  ticket        Ticket                  @relation(fields: [organisationId, ticketId], references: [organisationId, id])
+  author        User                    @relation("TicketCommentAuthor", fields: [organisationId, authorId], references: [organisationId, id])
+  inboundEmails InboundEmailMessage[]
 
   @@unique([organisationId, id])
   @@index([organisationId, ticketId, createdAt])
@@ -296,4 +304,23 @@ model Attachment {
   ticket Ticket @relation(fields: [organisationId,ticketId], references: [organisationId,id])
   uploader User @relation(fields: [organisationId,uploaderId], references: [organisationId,id])
   @@index([organisationId,ticketId])
+}
+
+model InboundEmailMessage {
+  id                String             @id @default(cuid())
+  organisationId    String
+  providerMessageId String
+  senderEmail       String
+  subject           String
+  action            InboundEmailAction
+  ticketId          String
+  commentId         String?
+  createdAt         DateTime           @default(now())
+
+  organisation Organisation   @relation(fields: [organisationId], references: [organisationId])
+  ticket       Ticket         @relation(fields: [organisationId, ticketId], references: [organisationId, id])
+  comment      TicketComment? @relation(fields: [organisationId, commentId], references: [organisationId, id])
+
+  @@unique([organisationId, providerMessageId])
+  @@index([organisationId, ticketId])
 }

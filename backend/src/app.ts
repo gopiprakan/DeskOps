@@ -4,6 +4,7 @@ import ticketRoutes from "./routes/ticket.routes";
 import commentRoutes from "./routes/comment.routes";
 import watcherRoutes from "./routes/watcher.routes";
 import technicianRoutes from "./routes/technician.routes";
+import emailRoutes from "./routes/email.routes";
 import express, { Express } from "express";
 import cors, { CorsOptions } from "cors";
 import helmet from "helmet";
@@ -30,7 +31,13 @@ const corsOptions: CorsOptions = {
 
 app.use(helmet());
 app.use(cors(corsOptions));
-app.use(express.json());
+app.use(
+  express.json({
+    verify: (req, _res, buf) => {
+      (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+    },
+  })
+);
 
 app.use("/api/v1", authRoutes);
 app.use("/api/v1", ticketRoutes);
@@ -39,6 +46,7 @@ app.use("/api/v1", attachmentRoutes);
 app.use("/api/v1", technicianRoutes);
 app.use("/api/v1", commentRoutes);
 app.use("/api/v1", watcherRoutes);
+app.use("/api/v1", emailRoutes);
 
 // Base health check endpoints (/health, /ready)
 app.use(healthRoutes);
