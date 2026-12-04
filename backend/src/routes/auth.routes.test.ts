@@ -6,6 +6,12 @@ import { UserRole } from "@prisma/client";
 
 const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
+  refreshCreate: vi.fn(),
+  refreshFindUnique: vi.fn(),
+  refreshFindFirst: vi.fn(),
+  refreshUpdate: vi.fn(),
+  refreshUpdateMany: vi.fn(),
+  transaction: vi.fn(),
 }));
 
 vi.mock("../config/prisma", () => ({
@@ -13,10 +19,19 @@ vi.mock("../config/prisma", () => ({
     user: {
       findUnique: mocks.findUnique,
     },
+    refreshToken: {
+      create: mocks.refreshCreate,
+      findUnique: mocks.refreshFindUnique,
+      findFirst: mocks.refreshFindFirst,
+      update: mocks.refreshUpdate,
+      updateMany: mocks.refreshUpdateMany,
+    },
+    $transaction: mocks.transaction,
   },
 }));
 
 import app from "../app";
+import { hashRefreshToken } from "../services/refresh-token.service";
 
 const TEST_SECRET = "auth-routes-test-secret-at-least-32-chars";
 
@@ -26,6 +41,20 @@ describe("Auth routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.JWT_ACCESS_SECRET = TEST_SECRET;
+    delete process.env.REFRESH_TOKEN_TTL_DAYS;
+    mocks.refreshCreate.mockResolvedValue({ id: "rt-row-1", familyId: "fam-1" });
+    mocks.refreshUpdate.mockResolvedValue({});
+    mocks.refreshUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.transaction.mockImplementation(async (cb) =>
+      cb({
+        refreshToken: {
+          findUnique: mocks.refreshFindUnique,
+          update: mocks.refreshUpdate,
+          updateMany: mocks.refreshUpdateMany,
+          create: mocks.refreshCreate,
+        },
+      })
+    );
   });
 
   afterEach(() => {
@@ -135,6 +164,133 @@ describe("Auth routes", () => {
     expect(decoded.sub).toBe("user-1");
     expect(decoded.organisationId).toBe("org-1");
     expect(decoded.role).toBe(UserRole.ADMIN);
+
+    expect(typeof res.body.refreshToken).toBe("string");
+    expect(res.body.refreshExpiresIn).toBe(7 * 24 * 60 * 60);
+    expect(mocks.refreshCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        organisationId: "org-1",
+        userId: "user-1",
+        tokenHash: hashRefreshToken(res.body.refreshToken),
+      }),
+      select: { id: true, familyId: true },
+    });
+    expect(mocks.refreshCreate.mock.calls[0]?.[0]?.data?.tokenHash).not.toBe(
+      res.body.refreshToken
+    );
+  });
+
+  it("POST /api/v1/auth/refresh rotates valid token and detects reuse & cross-tenant attempts", async () => {
+    const raw = "rt_unit_test_token_value_1234567890";
+    const storedHash = hashRefreshToken(raw);
+
+    mocks.refreshFindUnique.mockResolvedValueOnce({
+      id: "rt-1",
+      organisationId: "org-1",
+      userId: "user-1",
+      familyId: "fam-1",
+      tokenHash: storedHash,
+      expiresAt: new Date(Date.now() + 60_000),
+      revokedAt: null,
+      user: {
+        id: "user-1",
+        organisationId: "org-1",
+        name: "Admin User",
+        email: "admin@example.com",
+        role: UserRole.ADMIN,
+      },
+    });
+    mocks.refreshUpdateMany.mockResolvedValueOnce({ count: 1 });
+    mocks.refreshCreate.mockResolvedValueOnce({ id: "rt-2", familyId: "fam-1" });
+
+    const okRes = await request(app)
+      .post("/api/v1/auth/refresh")
+      .send({ refreshToken: raw, organisationId: "org-1" });
+
+    expect(okRes.status).toBe(200);
+    expect(typeof okRes.body.accessToken).toBe("string");
+    expect(typeof okRes.body.refreshToken).toBe("string");
+    expect(okRes.body.refreshToken).not.toBe(raw);
+
+    // Cross-tenant rejection returns 404
+    mocks.refreshFindUnique.mockResolvedValueOnce({
+      id: "rt-1",
+      organisationId: "org-1",
+      userId: "user-1",
+      familyId: "fam-1",
+      tokenHash: storedHash,
+      expiresAt: new Date(Date.now() + 60_000),
+      revokedAt: null,
+      user: {
+        id: "user-1",
+        organisationId: "org-1",
+        name: "Admin User",
+        email: "admin@example.com",
+        role: UserRole.ADMIN,
+      },
+    });
+    const crossTenantRes = await request(app)
+      .post("/api/v1/auth/refresh")
+      .send({ refreshToken: raw, organisationId: "org-2" });
+    expect(crossTenantRes.status).toBe(404);
+
+    // Reuse detection revokes whole family
+    mocks.refreshFindUnique.mockResolvedValueOnce({
+      id: "rt-1",
+      organisationId: "org-1",
+      userId: "user-1",
+      familyId: "fam-1",
+      tokenHash: storedHash,
+      expiresAt: new Date(Date.now() + 60_000),
+      revokedAt: new Date(),
+      user: {
+        id: "user-1",
+        organisationId: "org-1",
+        name: "Admin User",
+        email: "admin@example.com",
+        role: UserRole.ADMIN,
+      },
+    });
+    const reuseRes = await request(app)
+      .post("/api/v1/auth/refresh")
+      .send({ refreshToken: raw });
+    expect(reuseRes.status).toBe(401);
+    expect(mocks.refreshUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          organisationId: "org-1",
+          familyId: "fam-1",
+          revokedAt: null,
+        }),
+      })
+    );
+  });
+
+  it("POST /api/v1/auth/logout requires auth and isolates revocation by tenant + user", async () => {
+    const unauth = await request(app).post("/api/v1/auth/logout").send({});
+    expect(unauth.status).toBe(401);
+
+    const token = jwt.sign(
+      { organisationId: "org-1", role: UserRole.RESIDENT },
+      TEST_SECRET,
+      { subject: "res-1", algorithm: "HS256", expiresIn: "15m" }
+    );
+
+    mocks.refreshFindFirst.mockResolvedValueOnce(null);
+    const foreignTokenRes = await request(app)
+      .post("/api/v1/auth/logout")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ refreshToken: "rt_foreign_token_1234567890" });
+    expect(foreignTokenRes.status).toBe(404);
+
+    mocks.refreshFindFirst.mockResolvedValueOnce({ id: "rt-1", familyId: "fam-1" });
+    mocks.refreshUpdateMany.mockResolvedValueOnce({ count: 2 });
+    const okLogout = await request(app)
+      .post("/api/v1/auth/logout")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ refreshToken: "rt_own_token_value_1234567890" });
+    expect(okLogout.status).toBe(200);
+    expect(okLogout.body.revokedSessions).toBe(2);
   });
 
   it("GET /api/v1/auth/me returns 401 when unauthenticated and 200 with valid token", async () => {

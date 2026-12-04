@@ -79,6 +79,7 @@ model User {
   watchedTickets Watcher[]
   attachments Attachment[]
   mergedTickets Ticket[] @relation("TicketMergedBy")
+  refreshTokens  RefreshToken[]
 
   @@unique([organisationId, email])
   @@unique([organisationId, id])
@@ -347,5 +348,23 @@ model IdempotencyRecord {
   organisation Organisation @relation(fields: [organisationId], references: [organisationId])
 
   @@unique([organisationId, method, path, key])
+  @@index([expiresAt])
+}
+
+model RefreshToken {
+  id                String    @id @default(cuid())
+  organisationId    String
+  userId            String
+  familyId          String
+  tokenHash         String    @unique
+  expiresAt         DateTime
+  revokedAt         DateTime?
+  replacedByTokenId String?
+  createdAt         DateTime  @default(now())
+
+  user User @relation(fields: [organisationId, userId], references: [organisationId, id])
+
+  @@index([organisationId, userId])
+  @@index([familyId])
   @@index([expiresAt])
 }
