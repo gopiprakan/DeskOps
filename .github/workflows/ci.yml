@@ -79,12 +79,7 @@ jobs:
           cache-dependency-path: backend/package-lock.json
 
       - name: Install dependencies
-        run: |
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          npm ci --no-audit --no-fund
-      - name: Export generated dependency lockfile
-        run: |
-          node -e 'const s=require("fs").readFileSync("package-lock.json").toString("base64"); for(let i=0;i<s.length;i+=3000) console.log("DESKOPS_LOCK_"+i+"="+s.slice(i,i+3000))'
+        run: npm ci --no-audit --no-fund
 
       - name: Generate Prisma Client
         env:
