@@ -37,8 +37,8 @@ async function main() {
     deploy();
     const old = await db.ticketComment.findUniqueOrThrow({where:{id:"legacy"}});
     assert.equal(old.body,"original comment"); assert.equal(old.authorId,"ar"); assert.equal(old.ticketId,"aticket"); assert.equal(old.organisationId,"a"); assert.equal(old.visibility,"PUBLIC"); assert.equal(old.createdAt.toISOString(),"2026-12-01T10:00:00.000Z"); assert.equal(old.temperatureReading,null);
-    const {default:app} = await import("../app");
-    const {prisma} = await import("../config/prisma");
+    const {default:app} = await import("../app.js");
+    const {prisma} = await import("../config/prisma.js");
     try {
       const token = (id:string,role:string,org="a") => "Bearer "+jwt.sign({organisationId:org,role},process.env.JWT_ACCESS_SECRET!,{subject:id,algorithm:"HS256"});
       const resident=token("ar","RESIDENT"), tech=token("at","TECHNICIAN"), outsider=token("bm","MANAGER","b");
