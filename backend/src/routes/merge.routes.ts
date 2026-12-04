@@ -3,6 +3,7 @@ import { UserRole, TicketStatus, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../config/prisma";
 import { authenticate, requireRole, AuthUser } from "../middleware/auth.middleware";
+import { emitTicketMerged } from "../realtime/socket";
 
 const router = Router();
 const bodySchema = z.object({ duplicateTicketId: z.string().trim().min(1).max(200), note: z.string().trim().max(1000).optional() }).strict();
@@ -36,9 +37,29 @@ router.post("/tickets/:id/merge", authenticate, requireRole(UserRole.ADMIN, User
         {organisationId,ticketId:duplicateTicketId,actorId:auth.userId,fromStatus:duplicate.status,toStatus:TicketStatus.CLOSED,note:`Merged into ${targetId}${note ? ": "+note : ""}`},
         {organisationId,ticketId:targetId,actorId:auth.userId,fromStatus:target.status,toStatus:target.status,note:`Merged duplicate ${duplicateTicketId}${note ? ": "+note : ""}`}
       ]});
-      return {targetTicketId:targetId,duplicateTicketId,commentsTransferred:comments.count,watchersTransferred:watchers.count,watchersDeduplicated:dedup.count};
+      return {targetTicketId:targetId,duplicateTicketId,commentsTransferred:comments.count,watchersTransferred:watchers.count,watchersDeduplicated:dedup.count,targetCreatedById:target.createdById,targetAssignedToId:target.assignedToId,duplicateCreatedById:duplicate.createdById,duplicateAssignedToId:duplicate.assignedToId};
     });
-    res.status(200).json({message:"Tickets merged successfully",...result});
+    emitTicketMerged({
+      organisationId,
+      targetTicketId: result.targetTicketId,
+      duplicateTicketId: result.duplicateTicketId,
+      actorId: auth.userId,
+      commentsTransferred: result.commentsTransferred,
+      watchersTransferred: result.watchersTransferred,
+      watchersDeduplicated: result.watchersDeduplicated,
+      targetCreatedById: result.targetCreatedById,
+      targetAssignedToId: result.targetAssignedToId,
+      duplicateCreatedById: result.duplicateCreatedById,
+      duplicateAssignedToId: result.duplicateAssignedToId,
+    });
+    res.status(200).json({
+      message:"Tickets merged successfully",
+      targetTicketId: result.targetTicketId,
+      duplicateTicketId: result.duplicateTicketId,
+      commentsTransferred: result.commentsTransferred,
+      watchersTransferred: result.watchersTransferred,
+      watchersDeduplicated: result.watchersDeduplicated,
+    });
   } catch (error) {
     if (error instanceof MergeError) { res.status(error.status).json({message:error.message}); return; }
     if (error instanceof Prisma.PrismaClientKnownRequestError && ["P2002","P2034"].includes(error.code)) { res.status(409).json({message:"Concurrent merge conflict; retry"}); return; }

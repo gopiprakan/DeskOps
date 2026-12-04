@@ -7,6 +7,11 @@ import {
   InvalidTicketConfigError,
 } from "../config/ticket-lifecycle";
 import { AuthUser, authenticate, requireRole } from "../middleware/auth.middleware";
+import {
+  emitTicketAssigned,
+  emitTicketCreated,
+  emitTicketStatusUpdated,
+} from "../realtime/socket";
 
 const router = Router();
 
@@ -182,6 +187,11 @@ router.post(
         });
 
         return created;
+      });
+
+      emitTicketCreated({
+        organisationId: auth.organisationId,
+        ticket,
       });
 
       res.status(201).json({
@@ -528,6 +538,7 @@ router.patch(
         return {
           type: "SUCCESS" as const,
           technician: technician.user,
+          createdById: ticket.createdById,
         };
       });
 
@@ -570,6 +581,15 @@ router.patch(
         });
         return;
       }
+
+      emitTicketAssigned({
+        organisationId: auth.organisationId,
+        ticketId,
+        createdById: result.createdById,
+        assignedToId: result.technician.id,
+        status: TicketStatus.ASSIGNED,
+        technician: result.technician,
+      });
 
       res.status(200).json({
         message: "Technician assigned successfully",
@@ -760,7 +780,13 @@ router.patch(
           },
         });
 
-        return { type: "SUCCESS" as const };
+        return {
+          type: "SUCCESS" as const,
+          fromStatus: ticket.status,
+          toStatus: nextStatus,
+          createdById: ticket.createdById,
+          assignedToId: ticket.assignedToId,
+        };
       });
 
       if (result.type === "NOT_FOUND") {
@@ -787,6 +813,17 @@ router.patch(
         res.status(409).json({ message: "Ticket status changed. Please retry." });
         return;
       }
+
+      emitTicketStatusUpdated({
+        organisationId: auth.organisationId,
+        ticketId,
+        createdById: result.createdById,
+        assignedToId: result.assignedToId,
+        fromStatus: result.fromStatus,
+        toStatus: result.toStatus,
+        actorId: auth.userId,
+        note: note?.trim(),
+      });
 
       res.status(200).json({
         message: "Ticket status updated successfully",

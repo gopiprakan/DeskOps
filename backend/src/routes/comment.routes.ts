@@ -4,6 +4,7 @@ import { CommentVisibility } from "@prisma/client";
 import { prisma } from "../config/prisma";
 import { authenticate } from "../middleware/auth.middleware";
 import type { AuthUser } from "../middleware/auth.middleware";
+import { emitCommentCreated } from "../realtime/socket";
 
 const router = Router();
 
@@ -102,6 +103,14 @@ router.post("/tickets/:id/comments", authenticate, async (req, res) => {
                 temperatureReading: temperatureReading ?? null,
             },
             include: { author: { select: { id: true, name: true, role: true } } },
+        });
+
+        emitCommentCreated({
+            organisationId: auth.organisationId,
+            ticketId: ticket.id,
+            createdById: ticket.createdById,
+            assignedToId: ticket.assignedToId,
+            comment,
         });
 
         return res.status(201).json({

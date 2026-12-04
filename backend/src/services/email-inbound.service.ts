@@ -9,6 +9,7 @@ import {
 } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../config/prisma";
+import { emitCommentCreated, emitTicketCreated } from "../realtime/socket";
 
 export const inboundEmailBodySchema = z
   .object({
@@ -318,11 +319,34 @@ export async function processInboundEmail(params: {
           action: InboundEmailAction.COMMENT_ADDED,
           ticketId: ticket.id,
           commentId: comment.id,
+          createdById: ticket.createdById,
+          assignedToId: ticket.assignedToId,
+          comment,
         };
       });
 
+      if (result.status === "processed") {
+        emitCommentCreated({
+          organisationId,
+          ticketId: result.ticketId,
+          createdById: result.createdById,
+          assignedToId: result.assignedToId,
+          comment: {
+            ...result.comment,
+            author: {
+              id: sender.id,
+              name: sender.name,
+              role: sender.role,
+            },
+          },
+        });
+      }
+
       return {
-        ...result,
+        status: result.status,
+        action: result.action,
+        ticketId: result.ticketId,
+        commentId: result.commentId,
         organisationId,
         replyToken: generateEmailReplyToken(organisationId, result.ticketId),
       };
@@ -452,11 +476,22 @@ export async function processInboundEmail(params: {
         action: InboundEmailAction.TICKET_CREATED,
         ticketId: created.id,
         commentId: null,
+        ticket: created,
       };
     });
 
+    if (result.status === "processed") {
+      emitTicketCreated({
+        organisationId,
+        ticket: result.ticket,
+      });
+    }
+
     return {
-      ...result,
+      status: result.status,
+      action: result.action,
+      ticketId: result.ticketId,
+      commentId: result.commentId,
       organisationId,
       replyToken: generateEmailReplyToken(organisationId, result.ticketId),
     };
