@@ -104,7 +104,30 @@ jobs:
           UPGRADE_TEST_DATABASE_URL: "postgresql://deskops:deskops_dev@localhost:5432/deskops?schema=upgrade_ci"
         run: npx tsx src/scripts/test-comments-watchers-upgrade.ts
 
+      - name: Start disposable attachment services
+        run: |
+          docker run -d --name deskops-s3-ci -p 127.0.0.1:19000:9000 -e MINIO_ROOT_USER=deskops-test-user -e MINIO_ROOT_PASSWORD=deskops-test-password minio/minio:RELEASE.2025-04-22T22-12-26Z server /data
+          docker run -d --name deskops-redis-ci -p 127.0.0.1:16379:6379 redis:7
+          sudo apt-get update -qq
+          sudo apt-get install -y poppler-utils
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:19000/minio/health/ready && docker exec deskops-redis-ci redis-cli ping | grep -q PONG; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+
       - name: Run isolated PostgreSQL security integration suite
         env:
           TEST_DATABASE_URL: "postgresql://deskops_test:deskops_test_password@localhost:5433/deskops_test?schema=public"
+          DESKOPS_LIVE_ATTACHMENTS: "true"
+          S3_ENDPOINT: "http://127.0.0.1:19000"
+          S3_BUCKET: "deskops-attachments-test"
+          S3_REGION: "us-east-1"
+          AWS_ACCESS_KEY_ID: "deskops-test-user"
+          AWS_SECRET_ACCESS_KEY: "deskops-test-password"
+          REDIS_URL: "redis://127.0.0.1:16379"
         run: npm run test:integration
+
+      - name: Remove disposable attachment services
+        if: always()
+        run: docker rm -f deskops-s3-ci deskops-redis-ci || true
