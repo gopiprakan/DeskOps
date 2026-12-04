@@ -20,6 +20,8 @@ vi.mock("../config/prisma", () => ({
 import {
   closeSocketServer,
   emitCommentCreated,
+  emitTicketAssigned,
+  emitTicketStatusUpdated,
   initSocketServer,
 } from "./socket";
 
@@ -215,5 +217,73 @@ describe("Socket.io Auth, Rooms, and Visibility (FR-1.06)", () => {
     expect(received.tech1.map((e) => e.comment.id)).toEqual(["c-internal", "c-public"]);
     expect(received.res1.map((e) => e.comment.id)).toEqual(["c-public"]);
     expect(received.adminB).toHaveLength(0);
+  });
+
+  it("evicts stale technician ticket-room membership after reassignment", async () => {
+    const tech1 = await connectClient(baseUrl, {
+      token: signToken(UserRole.TECHNICIAN, "tech-1", "org-a"),
+    });
+    const tech2 = await connectClient(baseUrl, {
+      token: signToken(UserRole.TECHNICIAN, "tech-2", "org-a"),
+    });
+    clients.push(tech1, tech2);
+
+    mocks.ticketFindFirst.mockResolvedValue({
+      id: "t-reassign",
+      createdById: "res-1",
+      assignedToId: "tech-1",
+    });
+
+    const joinRes = await new Promise<{ ok: boolean }>((resolve) =>
+      tech1.emit("ticket:join", "t-reassign", resolve)
+    );
+    expect(joinRes.ok).toBe(true);
+
+    const tech1AfterEvents: string[] = [];
+    const tech2AfterEvents: string[] = [];
+
+    emitTicketAssigned({
+      organisationId: "org-a",
+      ticketId: "t-reassign",
+      createdById: "res-1",
+      assignedToId: "tech-2",
+      status: "ASSIGNED" as never,
+      technician: { id: "tech-2", name: "Tech Two" },
+    });
+
+    await new Promise((r) => setTimeout(r, 80));
+
+    tech1.on("ticket:status_updated", () => tech1AfterEvents.push("status"));
+    tech1.on("comment:created", () => tech1AfterEvents.push("comment"));
+    tech2.on("ticket:status_updated", () => tech2AfterEvents.push("status"));
+    tech2.on("comment:created", () => tech2AfterEvents.push("comment"));
+
+    emitTicketStatusUpdated({
+      organisationId: "org-a",
+      ticketId: "t-reassign",
+      createdById: "res-1",
+      assignedToId: "tech-2",
+      fromStatus: "ASSIGNED" as never,
+      toStatus: "IN_PROGRESS" as never,
+      actorId: "tech-2",
+    });
+    emitCommentCreated({
+      organisationId: "org-a",
+      ticketId: "t-reassign",
+      createdById: "res-1",
+      assignedToId: "tech-2",
+      comment: {
+        id: "c-after-reassign",
+        authorId: "tech-2",
+        visibility: CommentVisibility.INTERNAL,
+        body: "Working now",
+        createdAt: new Date(),
+      },
+    });
+
+    await new Promise((r) => setTimeout(r, 120));
+
+    expect(tech1AfterEvents).toHaveLength(0);
+    expect(tech2AfterEvents).toEqual(["status", "comment"]);
   });
 });

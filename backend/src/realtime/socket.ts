@@ -209,6 +209,57 @@ export async function closeSocketServer(): Promise<void> {
   });
 }
 
+function evictStaleTicketSockets(params: {
+  organisationId: string;
+  ticketId: string;
+  createdById: string;
+  assignedToId: string | null;
+}): void {
+  if (!ioInstance) {
+    return;
+  }
+
+  const { organisationId, ticketId, createdById, assignedToId } = params;
+  const publicRoom = getTicketPublicRoom(organisationId, ticketId);
+  const internalRoom = getTicketInternalRoom(organisationId, ticketId);
+
+  for (const roomName of [publicRoom, internalRoom]) {
+    const socketIds = ioInstance.sockets.adapter.rooms.get(roomName);
+    if (!socketIds) {
+      continue;
+    }
+
+    for (const socketId of [...socketIds]) {
+      const sock = ioInstance.sockets.sockets.get(socketId);
+      const auth = sock?.data.auth as AuthUser | undefined;
+      if (!sock || !auth) {
+        continue;
+      }
+
+      if (auth.organisationId !== organisationId) {
+        void sock.leave(publicRoom);
+        void sock.leave(internalRoom);
+        continue;
+      }
+
+      if (auth.role === UserRole.RESIDENT) {
+        if (auth.userId !== createdById) {
+          void sock.leave(publicRoom);
+          void sock.leave(internalRoom);
+        } else if (roomName === internalRoom) {
+          void sock.leave(internalRoom);
+        }
+        continue;
+      }
+
+      if (auth.role === UserRole.TECHNICIAN && auth.userId !== assignedToId) {
+        void sock.leave(publicRoom);
+        void sock.leave(internalRoom);
+      }
+    }
+  }
+}
+
 function emitToRooms(rooms: Array<string | null | undefined>, event: string, payload: unknown): void {
   if (!ioInstance) {
     return;
@@ -268,6 +319,12 @@ export function emitTicketAssigned(params: {
   technician: { id: string; name: string };
 }): void {
   const { organisationId, ticketId, createdById, assignedToId, status, technician } = params;
+  evictStaleTicketSockets({
+    organisationId,
+    ticketId,
+    createdById,
+    assignedToId,
+  });
   emitToRooms(
     [
       getOrgStaffRoom(organisationId),
@@ -307,6 +364,13 @@ export function emitTicketStatusUpdated(params: {
     actorId,
     note,
   } = params;
+
+  evictStaleTicketSockets({
+    organisationId,
+    ticketId,
+    createdById,
+    assignedToId,
+  });
 
   emitToRooms(
     [

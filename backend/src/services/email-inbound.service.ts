@@ -397,6 +397,13 @@ export async function processInboundEmail(params: {
         );
       }
 
+      if (
+        resolvedPropertyId &&
+        residentProfile.unit.propertyId !== resolvedPropertyId
+      ) {
+        throw new InboundEmailError(404, "Property or unit not found");
+      }
+
       resolvedPropertyId = residentProfile.unit.propertyId;
       resolvedUnitId = residentProfile.unit.id;
       resolvedResidentId = residentProfile.id;
