@@ -106,12 +106,12 @@ jobs:
 
       - name: Start disposable attachment services
         run: |
-          docker run -d --name deskops-s3-ci -p 127.0.0.1:19000:9000 -e MINIO_ROOT_USER=deskops-test-user -e MINIO_ROOT_PASSWORD=deskops-test-password quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z server /data
+          docker run -d --name deskops-s3-ci -p 127.0.0.1:19000:5000 motoserver/moto:5.1.5
           docker run -d --name deskops-redis-ci -p 127.0.0.1:16379:6379 redis:7
           sudo apt-get update -qq
           sudo apt-get install -y poppler-utils
           for i in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:19000/minio/health/ready && docker exec deskops-redis-ci redis-cli ping | grep -q PONG; then exit 0; fi
+            if curl -fsS http://127.0.0.1:19000/ && docker exec deskops-redis-ci redis-cli ping | grep -q PONG; then exit 0; fi
             sleep 2
           done
           exit 1
