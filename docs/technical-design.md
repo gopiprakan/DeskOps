@@ -150,7 +150,10 @@ Proposed endpoints:
 | POST | /api/v1/technicians/:userId/coverage | Assign property coverage (`ADMIN`, `MANAGER`) |
 | DELETE | /api/v1/technicians/:userId/coverage/:propertyId | Remove property coverage (`ADMIN`, `MANAGER`) |
 | POST | /api/v1/tickets/:id/comments | Add a comment |
+| POST | /api/v1/tickets/:id/merge | Merge duplicate ticket into target (`ADMIN`, `MANAGER`) |
 | POST | /api/v1/tickets/:id/attachments | Request an upload URL |
+| POST | /api/v1/email/inbound | Inbound email webhook (`x-email-signature` HMAC-SHA256) |
+| POST | /api/v1/email/mock | Mock inbound email adapter (`ADMIN`, `MANAGER`) |
 
 All request inputs will be validated using Zod. APIs will use a consistent error response format, cursor pagination and idempotency keys for create operations.
 
@@ -387,20 +390,18 @@ The browser must not be trusted as the sole source of file type or size validati
 
 ### 18.7 Email-to-ticket
 
-- An inbound provider webhook or compatible mock endpoint accepts the required inbound email payload.
-- The backend normalises sender, subject, body and provider message identifiers.
-- A new message creates a ticket, or a reply token in the subject identifies an existing ticket to thread onto.
-- Webhook processing must be idempotent so provider retries do not create duplicate tickets/comments.
-- Provider signature verification must be used when a real provider is configured.
-- The mock endpoint must preserve the same application payload contract if a free provider plan is unavailable.
+- `POST /api/v1/email/inbound` verifies HMAC-SHA256 webhook signatures (`x-email-signature` with `EMAIL_WEBHOOK_SECRET` over raw request body) and validates payloads via Zod.
+- `POST /api/v1/email/mock` enforces JWT authentication and `ADMIN` / `MANAGER` roles, deriving `organisationId` from authenticated context and sharing `processInboundEmail`.
+- Senders are resolved and authorised within `organisationId`; emails without a reply token create tickets (excluding `TECHNICIAN` senders, resolving unit from explicit `unitId`/`propertyId` or matching `Resident.email`).
+- Replies containing a verified HMAC reply token (`[Ref: DESKOPS-<ticketId>-<16hex>]`) thread comments onto the target ticket if permitted by role/ownership (`ADMIN`/`MANAGER`, creator `RESIDENT` with `PUBLIC` visibility only, or assigned `TECHNICIAN`), returning `409` for merged tickets.
+- Duplicate deliveries are prevented via the `InboundEmailMessage` table keyed on `(organisationId, providerMessageId)` inside transactions and `P2002` race handling.
 
 ### 18.8 Comments and real-time updates
 
-- Each comment is marked `internal` or `public`.
-- Residents can see public comments only. Staff-only internal comments must never be sent to resident responses or resident Socket.io rooms.
-- Socket.io connections must be authenticated before joining rooms.
-- Room membership must be scoped by organisation and authorised ticket access; the client must not choose an arbitrary tenant room.
-- A committed ticket change emits an event to authorised users only. The database remains the source of truth if a client misses a real-time event.
+- Each comment is marked `PUBLIC` or `INTERNAL`. Residents can see public comments only; staff-only internal comments must never be sent to resident HTTP responses or resident Socket.io rooms.
+- Socket.io attaches to the HTTP server and authenticates every handshake with a valid `JWT_ACCESS_SECRET` (`HS256`) token (`sub`, `organisationId`, `role`).
+- Authenticated clients join tenant-scoped rooms automatically (`org:<orgId>:user:<userId>`, and `org:<orgId>:staff` for `ADMIN`/`MANAGER`) and join `org:<orgId>:ticket:<ticketId>:public` (plus `:internal` for non-`RESIDENT` roles only) after passing `ticket:join` tenant and role authorization checks.
+- Committed mutations emit `ticket:created`, `ticket:assigned`, `ticket:status_updated`, `comment:created`, and `ticket:merged` only after DB commits succeed, routing `INTERNAL` comments exclusively to staff, internal ticket rooms, and the assigned technician's user room (never to resident rooms or public ticket rooms). The database remains the source of truth if a client misses a real-time event.
 
 ### 18.9 Background jobs and reliability
 
