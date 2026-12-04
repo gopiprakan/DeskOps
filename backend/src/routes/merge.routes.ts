@@ -3,6 +3,7 @@ import { UserRole, TicketStatus, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../config/prisma";
 import { authenticate, requireRole, AuthUser } from "../middleware/auth.middleware";
+import { idempotencyMiddleware } from "../middleware/idempotency.middleware";
 import { emitTicketMerged } from "../realtime/socket";
 
 const router = Router();
@@ -10,7 +11,7 @@ const bodySchema = z.object({ duplicateTicketId: z.string().trim().min(1).max(20
 class MergeError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
-router.post("/tickets/:id/merge", authenticate, requireRole(UserRole.ADMIN, UserRole.MANAGER), async (req,res) => {
+router.post("/tickets/:id/merge", authenticate, requireRole(UserRole.ADMIN, UserRole.MANAGER), idempotencyMiddleware, async (req,res) => {
   const targetId = req.params.id;
   const parsed = bodySchema.safeParse(req.body);
   if (typeof targetId !== "string" || !targetId.trim() || !parsed.success) { res.status(400).json({message:"Invalid merge request"}); return; }

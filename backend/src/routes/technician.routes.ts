@@ -1,9 +1,23 @@
 import { Router, Request, Response } from "express";
 import { Prisma, UserRole } from "@prisma/client";
+import { z } from "zod";
 import { prisma } from "../config/prisma";
 import { AuthUser, authenticate, requireRole } from "../middleware/auth.middleware";
+import { idempotencyMiddleware } from "../middleware/idempotency.middleware";
 
 const router = Router();
+
+const createSkillSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+});
+
+const assignSkillSchema = z.object({
+  skillId: z.string().trim().min(1).max(200),
+});
+
+const assignCoverageSchema = z.object({
+  propertyId: z.string().trim().min(1).max(200),
+});
 
 async function findOrgTechnicianProfile(organisationId: string, userId: string) {
   return prisma.technicianProfile.findFirst({
@@ -33,17 +47,18 @@ router.post(
   "/skills",
   authenticate,
   requireRole(UserRole.ADMIN, UserRole.MANAGER),
+  idempotencyMiddleware,
   async (req: Request, res: Response) => {
     try {
       const auth = res.locals.auth as AuthUser;
-      const { name } = req.body;
+      const parsed = createSkillSchema.safeParse(req.body ?? {});
 
-      if (typeof name !== "string" || !name.trim()) {
+      if (!parsed.success) {
         res.status(400).json({ message: "Skill name is required" });
         return;
       }
 
-      const trimmedName = name.trim();
+      const trimmedName = parsed.data.name;
       const existing = await prisma.skill.findFirst({
         where: {
           organisationId: auth.organisationId,
@@ -166,21 +181,23 @@ router.post(
   "/technicians/:userId/skills",
   authenticate,
   requireRole(UserRole.ADMIN, UserRole.MANAGER),
+  idempotencyMiddleware,
   async (req: Request, res: Response) => {
     try {
       const auth = res.locals.auth as AuthUser;
       const userId = req.params.userId;
-      const { skillId } = req.body;
 
       if (typeof userId !== "string" || !userId.trim()) {
         res.status(400).json({ message: "Invalid technician user ID" });
         return;
       }
 
-      if (typeof skillId !== "string" || !skillId.trim()) {
+      const parsed = assignSkillSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
         res.status(400).json({ message: "Skill ID is required" });
         return;
       }
+      const { skillId } = parsed.data;
 
       const profile = await findOrgTechnicianProfile(auth.organisationId, userId);
       if (!profile) {
@@ -284,21 +301,23 @@ router.post(
   "/technicians/:userId/coverage",
   authenticate,
   requireRole(UserRole.ADMIN, UserRole.MANAGER),
+  idempotencyMiddleware,
   async (req: Request, res: Response) => {
     try {
       const auth = res.locals.auth as AuthUser;
       const userId = req.params.userId;
-      const { propertyId } = req.body;
 
       if (typeof userId !== "string" || !userId.trim()) {
         res.status(400).json({ message: "Invalid technician user ID" });
         return;
       }
 
-      if (typeof propertyId !== "string" || !propertyId.trim()) {
+      const parsed = assignCoverageSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
         res.status(400).json({ message: "Property ID is required" });
         return;
       }
+      const { propertyId } = parsed.data;
 
       const profile = await findOrgTechnicianProfile(auth.organisationId, userId);
       if (!profile) {

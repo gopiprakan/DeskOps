@@ -1,12 +1,26 @@
 
 import { Router } from "express";
 import { CommentVisibility } from "@prisma/client";
+import { z } from "zod";
 import { prisma } from "../config/prisma";
 import { authenticate } from "../middleware/auth.middleware";
 import type { AuthUser } from "../middleware/auth.middleware";
+import { idempotencyMiddleware } from "../middleware/idempotency.middleware";
 import { emitCommentCreated } from "../realtime/socket";
 
 const router = Router();
+
+const createCommentSchema = z.object({
+    body: z.string().trim().min(1).max(5000),
+    visibility: z.nativeEnum(CommentVisibility).optional(),
+    temperatureReading: z
+        .number()
+        .refine((v) => Number.isFinite(v) && v >= -9999.99 && v <= 9999.99, {
+            message: "Invalid temperature reading",
+        })
+        .nullable()
+        .optional(),
+});
 
 type TicketAccess = {
     id: string;
@@ -46,7 +60,7 @@ async function findTicket(ticketId: string, auth: AuthUser) {
 }
 
 // POST: Add a comment to a ticket
-router.post("/tickets/:id/comments", authenticate, async (req, res) => {
+router.post("/tickets/:id/comments", authenticate, idempotencyMiddleware, async (req, res) => {
     try {
         const auth = res.locals.auth as AuthUser;
         const ticketId = Array.isArray(req.params.id)
@@ -67,30 +81,24 @@ router.post("/tickets/:id/comments", authenticate, async (req, res) => {
             return res.status(404).json({ message: "Ticket not found" });
         }
 
-        const { body, temperatureReading } = req.body ?? {};
-        const visibility = req.body?.visibility ?? CommentVisibility.PUBLIC;
-
-        if (typeof body !== "string" || !body.trim() || body.length > 5000) {
+        const parsed = createCommentSchema.safeParse(req.body ?? {});
+        if (!parsed.success) {
+            const firstPath = parsed.error.issues[0]?.path[0];
+            if (firstPath === "visibility") {
+                return res.status(400).json({ message: "Invalid comment visibility" });
+            }
+            if (firstPath === "temperatureReading") {
+                return res.status(400).json({ message: "Invalid temperature reading" });
+            }
             return res.status(400).json({ message: "Comment must contain 1 to 5000 characters" });
         }
 
-        if (!Object.values(CommentVisibility).includes(visibility)) {
-            return res.status(400).json({ message: "Invalid comment visibility" });
-        }
+        const visibility = parsed.data.visibility ?? CommentVisibility.PUBLIC;
+        const body = parsed.data.body;
+        const temperatureReading = parsed.data.temperatureReading;
 
         if (auth.role === "RESIDENT" && visibility !== CommentVisibility.PUBLIC) {
             return res.status(403).json({ message: "Residents can only add public comments" });
-        }
-
-        if (
-            temperatureReading !== undefined &&
-            temperatureReading !== null &&
-            (typeof temperatureReading !== "number" ||
-                !Number.isFinite(temperatureReading) ||
-                temperatureReading < -9999.99 ||
-                temperatureReading > 9999.99)
-        ) {
-            return res.status(400).json({ message: "Invalid temperature reading" });
         }
 
         const comment = await prisma.ticketComment.create({

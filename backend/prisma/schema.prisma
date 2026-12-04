@@ -41,17 +41,23 @@ enum InboundEmailAction {
   COMMENT_ADDED
 }
 
+enum IdempotencyState {
+  IN_PROGRESS
+  COMPLETED
+}
+
 model Organisation {
   organisationId String   @id @default(cuid())
   name           String
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  users         User[]
-  properties    Property[]
-  tickets       Ticket[]
-  skills        Skill[]
-  inboundEmails InboundEmailMessage[]
+  users              User[]
+  properties         Property[]
+  tickets            Ticket[]
+  skills             Skill[]
+  inboundEmails      InboundEmailMessage[]
+  idempotencyRecords IdempotencyRecord[]
 }
 
 model User {
@@ -323,4 +329,23 @@ model InboundEmailMessage {
 
   @@unique([organisationId, providerMessageId])
   @@index([organisationId, ticketId])
+}
+
+model IdempotencyRecord {
+  id             String           @id @default(cuid())
+  organisationId String
+  key            String
+  method         String
+  path           String
+  requestHash    String
+  state          IdempotencyState @default(IN_PROGRESS)
+  statusCode     Int?
+  responseBody   Json?
+  createdAt      DateTime         @default(now())
+  expiresAt      DateTime
+
+  organisation Organisation @relation(fields: [organisationId], references: [organisationId])
+
+  @@unique([organisationId, method, path, key])
+  @@index([expiresAt])
 }

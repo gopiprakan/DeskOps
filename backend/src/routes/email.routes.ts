@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
 import { UserRole } from "@prisma/client";
 import { AuthUser, authenticate, requireRole } from "../middleware/auth.middleware";
+import { idempotencyMiddleware } from "../middleware/idempotency.middleware";
 import {
   InboundEmailError,
   inboundEmailBodySchema,
@@ -54,6 +55,7 @@ router.post(
   "/email/mock",
   authenticate,
   requireRole(UserRole.ADMIN, UserRole.MANAGER),
+  idempotencyMiddleware,
   async (req: Request, res: Response) => {
     const auth = res.locals.auth as AuthUser;
     const parsed = inboundEmailBodySchema.safeParse(req.body);

@@ -2,27 +2,28 @@ import { authenticate } from "../middleware/auth.middleware";
 import { Router, Request, Response } from "express";
 import bcrypt from "bcryptjs";
 import * as jwt from "jsonwebtoken";
+import { z } from "zod";
 import { prisma } from "../config/prisma";
 
 const router = Router();
 
+const loginSchema = z.object({
+  organisationId: z.string().trim().min(1),
+  email: z.string().trim().email(),
+  password: z.string().min(1),
+});
+
 router.post("/auth/login", async (req: Request, res: Response) => {
   try {
-    const { organisationId, email, password } = req.body;
-
-    if (
-      typeof organisationId !== "string" ||
-      typeof email !== "string" ||
-      typeof password !== "string" ||
-      !organisationId.trim() ||
-      !email.trim() ||
-      !password
-    ) {
+    const parsed = loginSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
       res.status(400).json({
         message: "Organisation ID, email and password are required",
       });
       return;
     }
+
+    const { organisationId, email, password } = parsed.data;
 
     const secret = process.env.JWT_ACCESS_SECRET;
 
@@ -36,8 +37,8 @@ router.post("/auth/login", async (req: Request, res: Response) => {
     const user = await prisma.user.findUnique({
       where: {
         organisationId_email: {
-          organisationId: organisationId.trim(),
-          email: email.trim().toLowerCase(),
+          organisationId,
+          email: email.toLowerCase(),
         },
       },
     });

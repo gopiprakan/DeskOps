@@ -3,6 +3,7 @@ import { Router } from "express";
 import { prisma } from "../config/prisma";
 import { authenticate } from "../middleware/auth.middleware";
 import type { AuthUser } from "../middleware/auth.middleware";
+import { idempotencyMiddleware } from "../middleware/idempotency.middleware";
 
 const router = Router();
 
@@ -44,7 +45,7 @@ async function findTicket(ticketId: string, auth: AuthUser) {
 }
 
 // POST: Subscribe the authenticated user to a ticket
-router.post("/tickets/:id/watchers", authenticate, async (req, res) => {
+router.post("/tickets/:id/watchers", authenticate, idempotencyMiddleware, async (req, res) => {
     try {
         const auth = res.locals.auth as AuthUser;
         const ticketId = req.params.id;

@@ -3,13 +3,14 @@ import {randomUUID} from "node:crypto";
 import {z} from "zod";
 import {prisma} from "../config/prisma";
 import {authenticate,AuthUser} from "../middleware/auth.middleware";
+import {idempotencyMiddleware} from "../middleware/idempotency.middleware";
 import {MAX_BYTES,types,uploadUrl,downloadUrl,verifiedBytes,putPrivate,enqueueAttachment} from "../services/attachment-storage";
 const router=Router();
 const input=z.object({filename:z.string().trim().min(1).max(200).regex(/^[^/\\\x00-\x1f]+$/),contentType:z.enum(types),size:z.number().int().min(1).max(MAX_BYTES)}).strict();
 async function accessible(auth:AuthUser,id:string){
  return prisma.ticket.findFirst({where:{organisationId:auth.organisationId,id,...(auth.role==="RESIDENT"?{createdById:auth.userId}:auth.role==="TECHNICIAN"?{assignedToId:auth.userId}:["ADMIN","MANAGER"].includes(auth.role)?{}:{id:"__denied__"})}});
 }
-router.post("/tickets/:id/attachments",authenticate,async(req,res)=>{
+router.post("/tickets/:id/attachments",authenticate,idempotencyMiddleware,async(req,res)=>{
  const auth=res.locals.auth as AuthUser;const id=req.params.id;
  if(typeof id!=="string"){res.sendStatus(400);return;}
  const parsed=input.safeParse(req.body);if(!parsed.success){res.status(400).json({message:"Invalid attachment metadata"});return;}

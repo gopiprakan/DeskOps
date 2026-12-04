@@ -1,3 +1,4 @@
+import swaggerUi from "swagger-ui-express";
 import attachmentRoutes from "./routes/attachment.routes";
 import mergeRoutes from "./routes/merge.routes";
 import ticketRoutes from "./routes/ticket.routes";
@@ -10,6 +11,9 @@ import cors, { CorsOptions } from "cors";
 import helmet from "helmet";
 import healthRoutes from "./routes/health.routes";
 import authRoutes from "./routes/auth.routes";
+import { requestIdMiddleware } from "./middleware/request-id.middleware";
+import { globalErrorHandler, notFoundHandler } from "./middleware/error-handler";
+import { openApiSpec } from "./docs/openapi";
 
 const app: Express = express();
 
@@ -29,13 +33,29 @@ const corsOptions: CorsOptions = {
   credentials: true,
 };
 
-app.use(helmet());
+app.use(requestIdMiddleware);
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+  })
+);
 app.use(cors(corsOptions));
 app.use(
   express.json({
     verify: (req, _res, buf) => {
       (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
     },
+  })
+);
+
+app.get("/docs/openapi.json", (_req, res) => {
+  res.status(200).json(openApiSpec);
+});
+app.use(
+  "/docs",
+  swaggerUi.serve,
+  swaggerUi.setup(openApiSpec, {
+    customSiteTitle: "DeskOps Phase 1 API Docs",
   })
 );
 
@@ -53,5 +73,8 @@ app.use(healthRoutes);
 
 // Versioned health check endpoints (/api/v1/health, /api/v1/ready)
 app.use("/api/v1", healthRoutes);
+
+app.use(notFoundHandler);
+app.use(globalErrorHandler);
 
 export default app;
