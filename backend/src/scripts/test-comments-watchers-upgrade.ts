@@ -16,7 +16,7 @@ async function main() {
   process.env.JWT_ACCESS_SECRET = "upgrade-ci-test-only-secret";
   const temp = mkdtempSync(join(tmpdir(), "deskops-upgrade-"));
   const db = new PrismaClient();
-  const migrations = ["20261117173215_init", "20261202170335_add_ticket_comments", "20261204120000_integrate_watchers_and_temperature", "20261204130000_add_technician_skills_and_coverage", "20261204140000_add_ticket_merge", "20261204150000_add_attachments"];
+  const migrations = ["20261117173215_init", "20261202170335_add_ticket_comments", "20261204120000_integrate_watchers_and_temperature", "20261204130000_add_technician_skills_and_coverage", "20261204140000_add_ticket_merge", "20261204150000_add_attachments", "20261204181907_add_inbound_email_messages", "20261204190345_add_idempotency_records", "20261204191741_add_refresh_tokens", "20261204192707_add_audit_logs"];
   const deploy = () => execFileSync(resolve("node_modules/.bin/prisma"), ["migrate", "deploy", "--schema", join(temp,"schema.prisma")], {cwd:temp,stdio:"inherit", env:process.env});
   const applied = async () => (await db.$queryRaw<{migration_name:string}[]>`SELECT migration_name FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`).map(x=>x.migration_name);
   try {

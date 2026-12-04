@@ -135,8 +135,11 @@ Proposed endpoints:
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| POST | /api/v1/auth/login | User login |
-| GET | /api/v1/tickets | List tickets |
+| POST | /api/v1/auth/login | User login (issues access + rotated refresh token) |
+| POST | /api/v1/auth/refresh | Rotate refresh token and issue new token pair |
+| POST | /api/v1/auth/logout | Revoke refresh token or all user sessions |
+| GET | /api/v1/auth/me | Get authenticated user claims |
+| GET | /api/v1/tickets | List tickets (stable cursor pagination) |
 | POST | /api/v1/tickets | Create a ticket |
 | GET | /api/v1/tickets/:id | Get ticket details |
 | PATCH | /api/v1/tickets/:id/status | Change ticket status |
@@ -154,6 +157,9 @@ Proposed endpoints:
 | POST | /api/v1/tickets/:id/attachments | Request an upload URL |
 | POST | /api/v1/email/inbound | Inbound email webhook (`x-email-signature` HMAC-SHA256) |
 | POST | /api/v1/email/mock | Mock inbound email adapter (`ADMIN`, `MANAGER`) |
+| GET | /api/v1/admin/queues/failed | Inspect tenant-scoped failed BullMQ jobs (`ADMIN`) |
+| POST | /api/v1/admin/queues/:queueName/jobs/:jobId/replay | Controlled failed-job replay with audit log (`ADMIN`) |
+| GET | /api/v1/admin/audit-logs | Paginated tenant administrative audit log view (`ADMIN`) |
 
 All request inputs will be validated using Zod. APIs will use a consistent error response format, cursor pagination and idempotency keys for create operations.
 
@@ -360,13 +366,15 @@ Acceptance test: send 20 parallel assignment requests for the same unassigned ti
 
 - All application routes use the `/api/v1` prefix.
 - Request bodies, query strings and path parameters are validated using Zod.
-- List endpoints use cursor pagination; response metadata includes the next cursor when more records exist.
-- Create endpoints accept an idempotency key and persist the result for safe retries.
-- OpenAPI documentation is published at `/docs`.
-- Proposed uniform error shape:
+- `X-Request-Id` middleware validates or generates a correlation ID returned in headers, structured Pino logs, Sentry tags, and error bodies.
+- `GET /api/v1/tickets` and `GET /api/v1/admin/audit-logs` use deterministic cursor pagination (`createdAt DESC, id DESC`), returning `nextCursor` and `pagination: { limit, hasMore, nextCursor }`.
+- Protected POST operations support tenant-scoped `Idempotency-Key` headers stored in `IdempotencyRecord` with `IN_PROGRESS` concurrency guards and payload-hash conflict checks (`409 IDEMPOTENCY_CONFLICT`).
+- Interactive Swagger UI is served at `/docs` with the OpenAPI 3.0.3 JSON specification at `/docs/openapi.json`.
+- Uniform error shape (preserving top-level `message` for backward compatibility):
 
 ```json
 {
+  "message": "The request is invalid.",
   "error": {
     "code": "VALIDATION_ERROR",
     "message": "The request is invalid.",
@@ -374,8 +382,6 @@ Acceptance test: send 20 parallel assignment requests for the same unassigned ti
   }
 }
 ```
-
-The error format is a design proposal and should be implemented consistently by the API error handler.
 
 ### 18.6 Attachments
 
@@ -401,18 +407,17 @@ The browser must not be trusted as the sole source of file type or size validati
 - Each comment is marked `PUBLIC` or `INTERNAL`. Residents can see public comments only; staff-only internal comments must never be sent to resident HTTP responses or resident Socket.io rooms.
 - Socket.io attaches to the HTTP server and authenticates every handshake with a valid `JWT_ACCESS_SECRET` (`HS256`) token (`sub`, `organisationId`, `role`).
 - Authenticated clients join tenant-scoped rooms automatically (`org:<orgId>:user:<userId>`, and `org:<orgId>:staff` for `ADMIN`/`MANAGER`) and join `org:<orgId>:ticket:<ticketId>:public` (plus `:internal` for non-`RESIDENT` roles only) after passing `ticket:join` tenant and role authorization checks.
-- Committed mutations emit `ticket:created`, `ticket:assigned`, `ticket:status_updated`, `comment:created`, and `ticket:merged` only after DB commits succeed, routing `INTERNAL` comments exclusively to staff, internal ticket rooms, and the assigned technician's user room (never to resident rooms or public ticket rooms). The database remains the source of truth if a client misses a real-time event.
+- Committed mutations emit `ticket:created`, `ticket:assigned`, `ticket:status_updated`, `comment:created`, and `ticket:merged` only after DB commits succeed, routing `INTERNAL` comments exclusively to staff, internal ticket rooms, and the assigned technician's user room (never to resident rooms or public ticket rooms). Reassignments and status broadcasts also evict stale ticket-room memberships when assignee/creator authorization changes. The database remains the source of truth if a client misses a real-time event.
 
-### 18.9 Background jobs and reliability
+### 18.9 Background jobs, reliability, and auditability
 
-BullMQ workers will be used for asynchronous tasks such as thumbnail generation and inbound email processing where appropriate.
+BullMQ workers (`attachments` queue with exponential backoff and dead-letter handoff to `attachments-dlq`) handle asynchronous thumbnail processing:
 
-- Retry transient failures with backoff.
-- Move exhausted jobs to a dead-letter queue.
-- Provide an admin-visible failed-job view and a controlled replay operation.
-- Make job handlers idempotent.
-- Expose `/health` for process health and `/ready` for dependency readiness.
-- Verify recovery by stopping a worker during a job and demonstrating that processing resumes safely.
+- Exhausted jobs move to `attachments-dlq` while retaining failed state for inspection and marking the `Attachment` record `FAILED`.
+- `ADMIN` users can inspect tenant-filtered failed jobs at `GET /api/v1/admin/queues/failed` and perform controlled replay via `POST /api/v1/admin/queues/:queueName/jobs/:jobId/replay`.
+- `AuditLog` captures sensitive administrative and security actions (login, refresh-token reuse revocation, logout, ticket assignments/status changes/merges, skill/coverage management, and failed-job replays) after redacting passwords, tokens, and secrets, exposed to `ADMIN` users at `GET /api/v1/admin/audit-logs`.
+- Refresh tokens are issued on `/auth/login`, rotated once per use via `/auth/refresh` (storing only SHA-256 hashes in `RefreshToken` with session-family revocation on token reuse and cross-tenant `404` protection), and revocable via `/auth/logout`.
+- `/health` exposes process health and `/ready` checks PostgreSQL connectivity.
 
 ### 18.10 Proposed role-by-action matrix
 
