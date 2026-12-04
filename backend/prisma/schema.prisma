@@ -65,6 +65,7 @@ model User {
   ticketEvents    TicketEvent[]      @relation("TicketEventActor")
   ticketComments  TicketComment[]    @relation("TicketCommentAuthor")
   watchedTickets Watcher[]
+  attachments Attachment[]
   mergedTickets Ticket[] @relation("TicketMergedBy")
 
   @@unique([organisationId, email])
@@ -221,6 +222,7 @@ model Ticket {
   events   TicketEvent[]
   comments TicketComment[]
   watchers Watcher[]
+  attachments Attachment[]
 
   @@unique([organisationId, id])
   @@index([organisationId, status])
@@ -276,4 +278,22 @@ model Watcher {
   user User @relation(fields: [organisationId, userId], references: [organisationId, id])
   @@id([organisationId, ticketId, userId])
   @@index([organisationId, userId])
+}
+
+model Attachment {
+  id String @id @default(cuid())
+  organisationId String
+  ticketId String
+  uploaderId String
+  filename String
+  contentType String
+  size Int
+  uploadKey String @unique
+  objectKey String @unique
+  thumbnailKey String?
+  state String @default("PENDING")
+  createdAt DateTime @default(now())
+  ticket Ticket @relation(fields: [organisationId,ticketId], references: [organisationId,id])
+  uploader User @relation(fields: [organisationId,uploaderId], references: [organisationId,id])
+  @@index([organisationId,ticketId])
 }

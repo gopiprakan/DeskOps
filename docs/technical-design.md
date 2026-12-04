@@ -181,7 +181,7 @@ Access will be enforced by backend authorization checks, not only by hiding fron
 | FR-1.05 Email-to-ticket | Inbound email webhook or compatible mock endpoint |
 | FR-1.06 Real-time updates | Socket.io |
 | FR-1.07 Comments | Internal and public comment visibility |
-| FR-1.08 Client-specific rule | Pending mentor confirmation |
+| FR-1.08 Client-specific rule | Provisional temperature zone and initial reading validation; optional comment readings; exact client rule pending mentor confirmation |
 
 ## 11. Non-Functional Requirements
 
@@ -233,7 +233,7 @@ Environment variables will be managed outside the repository. An `.env.example` 
 | Individual or team assignment | confirmation success |
 | Assigned product module | confirm |
 | GitHub repository | https://github.com/gopiprakan/DeskOps.git |
-| Client-specific rule (FR-1.08) | done |
+| Client-specific rule (FR-1.08) | provisional; exact Frostmere rule unconfirmed |
 | Final database relationships | To be reviewed |
 | External email provider | Mock endpoint available as fallback |
 
