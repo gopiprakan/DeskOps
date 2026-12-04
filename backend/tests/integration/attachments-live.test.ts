@@ -35,7 +35,7 @@ describe.skipIf(process.env.DESKOPS_LIVE_ATTACHMENTS!=="true")("Live S3 and Bull
   await queue?.close();await prisma.$disconnect();
  },10000);
  async function upload(bytes:Buffer,type:string){
-  const r=await request(app).post(path).set("Authorization","Bearer "+token).send({filename:type==="application/pdf"?"test.pdf":"test.png",contentType:type,size:bytes.length}).expect(201);
+  const r=await request(app).post(path).set("Authorization","Bearer "+token).send({filename:"test."+(type==="application/pdf"?"pdf":type==="image/jpeg"?"jpg":"png"),contentType:type,size:bytes.length}).expect(201);
   const response=await fetch(r.body.uploadUrl,{method:"PUT",headers:{"Content-Type":type,"Content-Length":String(bytes.length)},body:new Uint8Array(bytes)});
   expect(response.ok,await response.text()).toBe(true);
   return r.body.id as string;
@@ -45,9 +45,9 @@ describe.skipIf(process.env.DESKOPS_LIVE_ATTACHMENTS!=="true")("Live S3 and Bull
   for(let i=0;i<120;i++){const a=await prisma.attachment.findUniqueOrThrow({where:{id}});if(a.state==="READY"||a.state==="FAILED")return a;await new Promise(r=>setTimeout(r,250));}
   throw Error("Thumbnail worker timed out");
  }
- for(const type of ["image/png","application/pdf"]){
+ for(const type of ["image/png","image/jpeg","application/pdf"]){
   it("uploads and generates a real thumbnail for "+type,async()=>{
-   const bytes=type==="application/pdf"?pdfFixture():await sharp({create:{width:640,height:480,channels:3,background:"#336699"}}).png().toBuffer();
+   const bytes=type==="application/pdf"?pdfFixture():type==="image/jpeg"?await sharp({create:{width:640,height:480,channels:3,background:"#336699"}}).jpeg().toBuffer():await sharp({create:{width:640,height:480,channels:3,background:"#336699"}}).png().toBuffer();
    const id=await upload(bytes,type);await complete(id).expect(202);
    const a=await ready(id);expect(a.state).toBe("READY");expect(a.thumbnailKey).toBeTruthy();
    const job=await queue!.getJob(id);expect(job).toBeTruthy();
