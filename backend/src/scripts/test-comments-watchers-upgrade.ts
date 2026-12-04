@@ -16,25 +16,29 @@ async function main() {
   process.env.JWT_ACCESS_SECRET = "upgrade-ci-test-only-secret";
   const temp = mkdtempSync(join(tmpdir(), "deskops-upgrade-"));
   const db = new PrismaClient();
-  const migrations = ["20261117173215_init", "20261202170335_add_ticket_comments", "20261204120000_integrate_watchers_and_temperature"];
-  const deploy = () => execFileSync("npx", ["prisma", "migrate", "deploy", "--schema", join(temp,"schema.prisma")], {stdio:"inherit", env:process.env});
+  const migrations = ["20261117173215_init", "20261202170335_add_ticket_comments", "20261204120000_integrate_watchers_and_temperature", "20261204130000_add_technician_skills_and_coverage"];
+  const deploy = () => execFileSync(resolve("node_modules/.bin/prisma"), ["migrate", "deploy", "--schema", join(temp,"schema.prisma")], {cwd:temp,stdio:"inherit", env:process.env});
+  const applied = async () => (await db.$queryRaw<{migration_name:string}[]>`SELECT migration_name FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`).map(x=>x.migration_name);
   try {
     copyFileSync(resolve("prisma/schema.prisma"), join(temp,"schema.prisma"));
     mkdirSync(join(temp,"migrations"));
     copyFileSync(resolve("prisma/migrations/migration_lock.toml"), join(temp,"migrations/migration_lock.toml"));
     for (const m of migrations.slice(0,2)) cpSync(resolve("prisma/migrations",m),join(temp,"migrations",m),{recursive:true});
     deploy();
+    assert.deepEqual(await applied(), migrations.slice(0,2));
     for (const org of ["a","b"]) {
       await db.organisation.create({data:{organisationId:org,name:org}});
       for (const [id,role] of [[org+"r","RESIDENT"],[org+"t","TECHNICIAN"],[org+"m","MANAGER"]] as const) await db.user.create({data:{id,organisationId:org,name:id,email:id+"@example.test",passwordHash:"fixture",role}});
       await db.property.create({data:{id:org+"p",organisationId:org,name:"Property",address:"Fixture"}});
       await db.unit.create({data:{id:org+"u",organisationId:org,propertyId:org+"p",unitNumber:"1"}});
-      await db.ticket.create({data:{id:org+"ticket",organisationId:org,propertyId:org+"p",unitId:org+"u",createdById:org+"r",assignedToId:org+"t",title:"Fixture",description:"Fixture"}});
+      await db.$executeRaw`INSERT INTO "Ticket" ("id","organisationId","propertyId","unitId","createdById","assignedToId","title","description","updatedAt") VALUES (${org+"ticket"},${org},${org+"p"},${org+"u"},${org+"r"},${org+"t"},'Fixture','Fixture',CURRENT_TIMESTAMP)`;
     }
     await db.$executeRaw`INSERT INTO "TicketComment" ("id","organisationId","ticketId","authorId","body","visibility","createdAt") VALUES ('legacy','a','aticket','ar','original comment','PUBLIC','2026-12-01 10:00:00')`;
-    cpSync(resolve("prisma/migrations",migrations[2]),join(temp,"migrations",migrations[2]),{recursive:true});
+    for (const m of migrations.slice(2)) cpSync(resolve("prisma/migrations",m),join(temp,"migrations",m),{recursive:true});
     deploy();
+    assert.deepEqual(await applied(), migrations);
     deploy();
+    assert.deepEqual(await applied(), migrations);
     const old = await db.ticketComment.findUniqueOrThrow({where:{id:"legacy"}});
     assert.equal(old.body,"original comment"); assert.equal(old.authorId,"ar"); assert.equal(old.ticketId,"aticket"); assert.equal(old.organisationId,"a"); assert.equal(old.visibility,"PUBLIC"); assert.equal(old.createdAt.toISOString(),"2026-12-01T10:00:00.000Z"); assert.equal(old.temperatureReading,null);
     const appModule = await import("../app.js");

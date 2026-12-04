@@ -1,21 +1,37 @@
 
 import { Router, Request, Response } from "express";
-import {
-  TicketPriority,
-  TicketStatus,
-  UserRole
-} from "@prisma/client";;
+import { TicketPriority, TicketStatus, UserRole } from "@prisma/client";
 import { prisma } from "../config/prisma";
-import { authenticate } from "../middleware/auth.middleware";
+import {
+  getReopenWindowHours,
+  InvalidTicketConfigError,
+} from "../config/ticket-lifecycle";
+import { AuthUser, authenticate, requireRole } from "../middleware/auth.middleware";
 
 const router = Router();
+
+function getTicketReadDenialMessage(
+  auth: AuthUser,
+  ticket: { createdById: string; assignedToId: string | null }
+): string | null {
+  if (auth.role === UserRole.RESIDENT && ticket.createdById !== auth.userId) {
+    return "Residents can only view tickets they created";
+  }
+
+  if (auth.role === UserRole.TECHNICIAN && ticket.assignedToId !== auth.userId) {
+    return "Technicians can only view tickets assigned to them";
+  }
+
+  return null;
+}
 
 router.post(
   "/tickets",
   authenticate,
+  requireRole(UserRole.ADMIN, UserRole.MANAGER, UserRole.RESIDENT),
   async (req: Request, res: Response) => {
     try {
-      const { propertyId, unitId, residentId, title, description,
+      const { propertyId, unitId, residentId, requiredSkillId, title, description,
         priority, isTemperatureControlled, temperatureZone,
         temperatureReading } = req.body;
 
@@ -48,6 +64,18 @@ router.post(
         res.status(400).json({ message: "Invalid resident ID" });
         return;
       }
+
+      if (
+        requiredSkillId !== undefined &&
+        requiredSkillId !== null &&
+        (typeof requiredSkillId !== "string" || !requiredSkillId.trim())
+      ) {
+        res.status(400).json({ message: "Invalid required skill ID" });
+        return;
+      }
+
+      const trimmedRequiredSkillId =
+        typeof requiredSkillId === "string" ? requiredSkillId.trim() : null;
 
       if (
         isTemperatureControlled !== undefined &&
@@ -108,6 +136,20 @@ router.post(
         }
       }
 
+      if (trimmedRequiredSkillId) {
+        const skill = await prisma.skill.findFirst({
+          where: {
+            id: trimmedRequiredSkillId,
+            organisationId: auth.organisationId,
+          },
+        });
+
+        if (!skill) {
+          res.status(404).json({ message: "Skill not found" });
+          return;
+        }
+      }
+
       const ticket = await prisma.$transaction(async (tx) => {
         const created = await tx.ticket.create({
           data: {
@@ -115,6 +157,9 @@ router.post(
             propertyId,
             unitId,
             residentId: residentId || null,
+            ...(trimmedRequiredSkillId
+              ? { requiredSkillId: trimmedRequiredSkillId }
+              : {}),
             createdById: auth.userId,
             title: title.trim(),
             description: description.trim(),
@@ -167,9 +212,17 @@ router.get(
         return;
       }
 
+      const roleFilter: Record<string, any> = {};
+      if (auth.role === UserRole.RESIDENT) {
+        roleFilter.createdById = auth.userId;
+      } else if (auth.role === UserRole.TECHNICIAN) {
+        roleFilter.assignedToId = auth.userId;
+      }
+
       const tickets = await prisma.ticket.findMany({
         where: {
           organisationId: auth.organisationId,
+          ...roleFilter,
           ...(typeof status === "string"
             ? { status: status as TicketStatus }
             : {}),
@@ -190,6 +243,9 @@ router.get(
           assignedTo: {
             select: { id: true, name: true },
           },
+          requiredSkill: {
+            select: { id: true, name: true },
+          },
         },
       });
 
@@ -205,19 +261,160 @@ router.get(
   }
 );
 
+router.get(
+  "/tickets/:id",
+  authenticate,
+  requireRole(
+    UserRole.ADMIN,
+    UserRole.MANAGER,
+    UserRole.TECHNICIAN,
+    UserRole.RESIDENT
+  ),
+  async (req: Request, res: Response) => {
+    try {
+      const auth = res.locals.auth as AuthUser;
+      const ticketId = req.params.id;
+
+      if (typeof ticketId !== "string" || !ticketId.trim()) {
+        res.status(400).json({ message: "Invalid ticket ID" });
+        return;
+      }
+
+      const ticket = await prisma.ticket.findFirst({
+        where: {
+          id: ticketId,
+          organisationId: auth.organisationId,
+        },
+        include: {
+          property: {
+            select: { id: true, name: true, address: true },
+          },
+          unit: {
+            select: { id: true, unitNumber: true },
+          },
+          resident: {
+            select: { id: true, name: true },
+          },
+          createdBy: {
+            select: { id: true, name: true, role: true },
+          },
+          assignedTo: {
+            select: { id: true, name: true, role: true },
+          },
+          requiredSkill: {
+            select: { id: true, name: true },
+          },
+        },
+      });
+
+      if (!ticket) {
+        res.status(404).json({ message: "Ticket not found" });
+        return;
+      }
+
+      const denialMessage = getTicketReadDenialMessage(auth, ticket);
+      if (denialMessage) {
+        res.status(403).json({ message: denialMessage });
+        return;
+      }
+
+      res.status(200).json({
+        message: "Ticket retrieved successfully",
+        ticket,
+      });
+    } catch (error) {
+      console.error("Ticket retrieval error:", error);
+      res.status(500).json({ message: "Ticket retrieval failed" });
+    }
+  }
+);
+
+router.get(
+  "/tickets/:id/history",
+  authenticate,
+  requireRole(
+    UserRole.ADMIN,
+    UserRole.MANAGER,
+    UserRole.TECHNICIAN,
+    UserRole.RESIDENT
+  ),
+  async (req: Request, res: Response) => {
+    try {
+      const auth = res.locals.auth as AuthUser;
+      const ticketId = req.params.id;
+
+      if (typeof ticketId !== "string" || !ticketId.trim()) {
+        res.status(400).json({ message: "Invalid ticket ID" });
+        return;
+      }
+
+      const ticket = await prisma.ticket.findFirst({
+        where: {
+          id: ticketId,
+          organisationId: auth.organisationId,
+        },
+        select: {
+          id: true,
+          createdById: true,
+          assignedToId: true,
+        },
+      });
+
+      if (!ticket) {
+        res.status(404).json({ message: "Ticket not found" });
+        return;
+      }
+
+      const denialMessage = getTicketReadDenialMessage(auth, ticket);
+      if (denialMessage) {
+        res.status(403).json({ message: denialMessage });
+        return;
+      }
+
+      const events = await prisma.ticketEvent.findMany({
+        where: {
+          ticketId,
+          organisationId: auth.organisationId,
+        },
+        orderBy: {
+          createdAt: "asc",
+        },
+        include: {
+          actor: {
+            select: { id: true, name: true, role: true },
+          },
+        },
+      });
+
+      res.status(200).json({
+        message: "Ticket history retrieved successfully",
+        ticketId,
+        count: events.length,
+        events,
+      });
+    } catch (error) {
+      console.error("Ticket history retrieval error:", error);
+      res.status(500).json({ message: "Ticket history retrieval failed" });
+    }
+  }
+);
+
 const allowedTransitions: Record<TicketStatus, TicketStatus[]> = {
   NEW: [TicketStatus.TRIAGED],
-  TRIAGED: [TicketStatus.ASSIGNED],
+  // Assignment must go through the assignment endpoint so a technician is set.
+  TRIAGED: [],
   ASSIGNED: [TicketStatus.IN_PROGRESS],
   IN_PROGRESS: [TicketStatus.ON_HOLD, TicketStatus.RESOLVED],
   ON_HOLD: [TicketStatus.IN_PROGRESS],
-  RESOLVED: [TicketStatus.CLOSED],
+  // Reopening RESOLVED -> IN_PROGRESS is governed by the configurable reopen window.
+  RESOLVED: [TicketStatus.CLOSED, TicketStatus.IN_PROGRESS],
   CLOSED: [],
 };
 
 router.patch(
   "/tickets/:id/assign",
   authenticate,
+  requireRole(UserRole.ADMIN, UserRole.MANAGER),
   async (req: Request, res: Response) => {
     try {
       const auth = res.locals.auth;
@@ -246,6 +443,10 @@ router.patch(
           return { type: "NOT_FOUND" as const };
         }
 
+        if (ticket.status === TicketStatus.ASSIGNED) {
+          return { type: "CONFLICT" as const };
+        }
+
         if (ticket.status !== TicketStatus.TRIAGED) {
           return { type: "INVALID_STATUS" as const };
         }
@@ -268,6 +469,32 @@ router.patch(
 
         if (!technician) {
           return { type: "TECHNICIAN_NOT_FOUND" as const };
+        }
+
+        const coverage = await tx.technicianPropertyCoverage.findFirst({
+          where: {
+            organisationId: auth.organisationId,
+            technicianProfileId: technician.id,
+            propertyId: ticket.propertyId,
+          },
+        });
+
+        if (!coverage) {
+          return { type: "COVERAGE_MISSING" as const };
+        }
+
+        if (ticket.requiredSkillId) {
+          const skillMatch = await tx.technicianSkill.findFirst({
+            where: {
+              organisationId: auth.organisationId,
+              technicianProfileId: technician.id,
+              skillId: ticket.requiredSkillId,
+            },
+          });
+
+          if (!skillMatch) {
+            return { type: "SKILL_MISSING" as const };
+          }
         }
 
         const update = await tx.ticket.updateMany({
@@ -323,6 +550,20 @@ router.patch(
         return;
       }
 
+      if (result.type === "COVERAGE_MISSING") {
+        res.status(400).json({
+          message: "Technician does not cover the ticket's property",
+        });
+        return;
+      }
+
+      if (result.type === "SKILL_MISSING") {
+        res.status(400).json({
+          message: "Technician lacks the required skill for this ticket",
+        });
+        return;
+      }
+
       if (result.type === "CONFLICT") {
         res.status(409).json({
           message: "Ticket was already assigned or changed. Please retry.",
@@ -343,4 +584,223 @@ router.patch(
   }
 );
 
+
+router.patch(
+  "/tickets/:id/status",
+  authenticate,
+  requireRole(
+    UserRole.ADMIN,
+    UserRole.MANAGER,
+    UserRole.TECHNICIAN,
+    UserRole.RESIDENT
+  ),
+  async (req: Request, res: Response) => {
+    try {
+      const auth = res.locals.auth;
+      const ticketId = req.params.id;
+      const { status, note } = req.body;
+
+      if (typeof ticketId !== "string" || !ticketId.trim()) {
+        res.status(400).json({ message: "Invalid ticket ID" });
+        return;
+      }
+
+      if (
+        typeof status !== "string" ||
+        !Object.values(TicketStatus).includes(status as TicketStatus)
+      ) {
+        res.status(400).json({ message: "Invalid ticket status" });
+        return;
+      }
+
+      if (note !== undefined && typeof note !== "string") {
+        res.status(400).json({ message: "Invalid status note" });
+        return;
+      }
+
+      if (
+        auth.role === UserRole.RESIDENT &&
+        status !== TicketStatus.IN_PROGRESS
+      ) {
+        res.status(403).json({
+          message: "Insufficient permissions for this status update",
+        });
+        return;
+      }
+
+      const result = await prisma.$transaction(async (tx) => {
+        const ticket = await tx.ticket.findFirst({
+          where: { id: ticketId, organisationId: auth.organisationId },
+        });
+
+        if (!ticket) {
+          return { type: "NOT_FOUND" as const };
+        }
+
+        if (
+          auth.role === UserRole.RESIDENT &&
+          ticket.createdById !== auth.userId
+        ) {
+          return {
+            type: "FORBIDDEN" as const,
+            message: "Residents can only reopen tickets they created",
+          };
+        }
+
+        const nextStatus = status as TicketStatus;
+        if (!allowedTransitions[ticket.status].includes(nextStatus)) {
+          return { type: "INVALID_TRANSITION" as const };
+        }
+
+        const isReopen =
+          ticket.status === TicketStatus.RESOLVED &&
+          nextStatus === TicketStatus.IN_PROGRESS;
+
+        const workStatuses: TicketStatus[] = [
+          TicketStatus.IN_PROGRESS,
+          TicketStatus.ON_HOLD,
+          TicketStatus.RESOLVED,
+        ];
+        const isWorkTransition = !isReopen && workStatuses.includes(nextStatus);
+
+        if (auth.role === UserRole.RESIDENT) {
+          if (!isReopen) {
+            return {
+              type: "FORBIDDEN" as const,
+              message: "Residents can only reopen resolved tickets",
+            };
+          }
+        } else if (auth.role === UserRole.TECHNICIAN) {
+          if (isReopen) {
+            return {
+              type: "FORBIDDEN" as const,
+              message: "Technicians cannot reopen resolved tickets",
+            };
+          }
+
+          if (ticket.assignedToId !== auth.userId) {
+            return {
+              type: "FORBIDDEN" as const,
+              message: "Technicians can only update status on tickets assigned to them",
+            };
+          }
+
+          if (!isWorkTransition) {
+            return {
+              type: "FORBIDDEN" as const,
+              message: "Technicians cannot perform this status transition",
+            };
+          }
+        } else if (auth.role === UserRole.MANAGER) {
+          if (isWorkTransition) {
+            return {
+              type: "FORBIDDEN" as const,
+              message: "Managers cannot perform administrative overrides on technician work transitions",
+            };
+          }
+        }
+
+        if (isReopen) {
+          const reopenWindowHours = getReopenWindowHours();
+          if (!ticket.resolvedAt) {
+            return {
+              type: "REOPEN_INVALID" as const,
+              message: "Ticket cannot be reopened without a resolved timestamp",
+            };
+          }
+
+          const windowMs = reopenWindowHours * 60 * 60 * 1000;
+          const elapsedMs = Date.now() - ticket.resolvedAt.getTime();
+          if (elapsedMs > windowMs) {
+            return {
+              type: "REOPEN_INVALID" as const,
+              message: "Ticket reopen window has expired",
+            };
+          }
+        }
+
+        const updateData: {
+          status: TicketStatus;
+          resolvedAt?: Date | null;
+          closedAt?: Date;
+        } = { status: nextStatus };
+
+        if (isReopen) {
+          updateData.resolvedAt = null;
+        } else if (nextStatus === TicketStatus.RESOLVED) {
+          updateData.resolvedAt = new Date();
+        } else if (nextStatus === TicketStatus.CLOSED) {
+          updateData.closedAt = new Date();
+        }
+
+        const update = await tx.ticket.updateMany({
+          where: {
+            id: ticketId,
+            organisationId: auth.organisationId,
+            status: ticket.status,
+            ...(isReopen ? { resolvedAt: ticket.resolvedAt } : {}),
+          },
+          data: updateData,
+        });
+
+        if (update.count !== 1) {
+          return { type: "CONFLICT" as const };
+        }
+
+        await tx.ticketEvent.create({
+          data: {
+            organisationId: auth.organisationId,
+            ticketId,
+            actorId: auth.userId,
+            fromStatus: ticket.status,
+            toStatus: nextStatus,
+            note:
+              note?.trim() ||
+              (isReopen ? "Ticket reopened" : "Ticket status updated"),
+          },
+        });
+
+        return { type: "SUCCESS" as const };
+      });
+
+      if (result.type === "NOT_FOUND") {
+        res.status(404).json({ message: "Ticket not found" });
+        return;
+      }
+
+      if (result.type === "INVALID_TRANSITION") {
+        res.status(400).json({ message: "Invalid ticket status transition" });
+        return;
+      }
+
+      if (result.type === "REOPEN_INVALID") {
+        res.status(400).json({ message: result.message });
+        return;
+      }
+
+      if (result.type === "FORBIDDEN") {
+        res.status(403).json({ message: result.message });
+        return;
+      }
+
+      if (result.type === "CONFLICT") {
+        res.status(409).json({ message: "Ticket status changed. Please retry." });
+        return;
+      }
+
+      res.status(200).json({
+        message: "Ticket status updated successfully",
+        status: status,
+      });
+    } catch (error) {
+      if (error instanceof InvalidTicketConfigError) {
+        console.error("Ticket reopen configuration error:", error.message);
+        res.status(500).json({ message: "Ticket reopen configuration is invalid" });
+        return;
+      }
+      console.error("Ticket status update error:", error);
+      res.status(500).json({ message: "Ticket status update failed" });
+    }
+  }
+);
 export default router;
