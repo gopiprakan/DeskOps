@@ -40,7 +40,7 @@ describe.skipIf(process.env.DESKOPS_LIVE_ATTACHMENTS!=="true")("Live S3 and Bull
   expect(response.ok,await response.text()).toBe(true);
   return r.body.id as string;
  }
- async function complete(id:string){return request(app).post(path+"/"+id+"/complete").set("Authorization","Bearer "+token);}
+ function complete(id:string){return request(app).post(path+"/"+id+"/complete").set("Authorization","Bearer "+token);}
  async function ready(id:string){
   for(let i=0;i<120;i++){const a=await prisma.attachment.findUniqueOrThrow({where:{id}});if(a.state==="READY"||a.state==="FAILED")return a;await new Promise(r=>setTimeout(r,250));}
   throw Error("Thumbnail worker timed out");
