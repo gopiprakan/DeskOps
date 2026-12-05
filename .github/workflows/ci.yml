@@ -46,7 +46,7 @@ jobs:
           fi
 
   backend-checks:
-    name: Backend build and tests
+    name: Backend build, coverage, and PostgreSQL integration tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -86,7 +86,7 @@ jobs:
           DATABASE_URL: "postgresql://deskops:deskops_dev@localhost:5432/deskops?schema=public"
         run: npx prisma generate
 
-      - name: Run Prisma migrations
+      - name: Run Prisma migrations on fresh database
         env:
           DATABASE_URL: "postgresql://deskops:deskops_dev@localhost:5432/deskops?schema=public"
         run: npx prisma migrate deploy
@@ -94,10 +94,18 @@ jobs:
       - name: Typecheck and build
         run: npm run build
 
-      - name: Run tests
+      - name: Run unit tests with coverage report
         env:
           DATABASE_URL: "postgresql://deskops:deskops_dev@localhost:5432/deskops?schema=public"
-        run: npm test
+        run: npm run test:coverage
+
+      - name: Upload backend coverage artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: backend/coverage
+          retention-days: 7
 
       - name: Verify populated database upgrade and real API integration
         env:
@@ -116,7 +124,7 @@ jobs:
           done
           exit 1
 
-      - name: Run isolated PostgreSQL security integration suite
+      - name: Run isolated PostgreSQL security and worker integration suite
         env:
           TEST_DATABASE_URL: "postgresql://deskops_test:deskops_test_password@localhost:5433/deskops_test?schema=public"
           DESKOPS_LIVE_ATTACHMENTS: "true"
@@ -131,3 +139,152 @@ jobs:
       - name: Remove disposable attachment services
         if: always()
         run: docker rm -f deskops-s3-ci deskops-redis-ci || true
+
+  frontend-checks:
+    name: Frontend build, unit tests, and Playwright E2E
+    runs-on: ubuntu-latest
+    needs: foundation-checks
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: deskops_e2e
+          POSTGRES_PASSWORD: deskops_e2e_password
+          POSTGRES_DB: deskops_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U deskops_e2e -d deskops_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install backend dependencies, verify fresh migrations, and build
+        working-directory: backend
+        env:
+          DATABASE_URL: "postgresql://deskops_e2e:deskops_e2e_password@localhost:5432/deskops_e2e?schema=public"
+        run: |
+          npm ci --no-audit --no-fund
+          npx prisma generate
+          npx prisma migrate deploy
+          npm run build
+
+      - name: Install frontend dependencies, build, and run unit tests
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npm test
+
+      - name: Install Playwright Chromium and Poppler utilities
+        working-directory: frontend
+        run: |
+          npx playwright install chromium --with-deps
+          sudo apt-get update -qq
+          sudo apt-get install -y poppler-utils
+
+      - name: Start disposable Moto S3 service with CORS and run Playwright E2E
+        env:
+          DATABASE_URL: "postgresql://deskops_e2e:deskops_e2e_password@localhost:5432/deskops_e2e?schema=public"
+          PORT: "4000"
+          CORS_ORIGIN: "http://localhost:4173"
+          JWT_ACCESS_SECRET: "ci-ephemeral-access-secret-minimum-32-chars"
+          JWT_REFRESH_SECRET: "ci-ephemeral-refresh-secret-minimum-32-chars"
+          EMAIL_WEBHOOK_SECRET: "ci-ephemeral-webhook-secret-minimum-32-chars"
+          S3_ENDPOINT: "http://127.0.0.1:19000"
+          S3_BUCKET: "deskops-e2e-attachments"
+          S3_REGION: "us-east-1"
+          AWS_ACCESS_KEY_ID: "deskops-ci-key"
+          AWS_SECRET_ACCESS_KEY: "deskops-ci-secret"
+          REDIS_URL: "redis://127.0.0.1:6379"
+          E2E_BASE_URL: "http://localhost:4173"
+          E2E_EXTERNAL_SERVER: "true"
+          E2E_LIVE_ATTACHMENTS: "true"
+          E2E_SCREENSHOT_DIR: "${{ runner.temp }}/e2e-screenshots"
+        run: |
+          cat << 'EOF' > backend/.env
+          DATABASE_URL=postgresql://deskops_e2e:deskops_e2e_password@localhost:5432/deskops_e2e?schema=public
+          JWT_ACCESS_SECRET=ci-ephemeral-access-secret-minimum-32-chars
+          JWT_REFRESH_SECRET=ci-ephemeral-refresh-secret-minimum-32-chars
+          EMAIL_WEBHOOK_SECRET=ci-ephemeral-webhook-secret-minimum-32-chars
+          EOF
+
+          docker run -d --name deskops-e2e-s3 -p 127.0.0.1:19000:5000 motoserver/moto:5.1.5
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:19000/; then break; fi
+            sleep 2
+          done
+
+          node --input-type=module -e '
+            import { createRequire } from "node:module";
+            const require = createRequire(import.meta.url);
+            const { S3Client, CreateBucketCommand, PutBucketCorsCommand } = require("./backend/node_modules/@aws-sdk/client-s3");
+            const client = new S3Client({
+              region: "us-east-1",
+              endpoint: "http://127.0.0.1:19000",
+              forcePathStyle: true,
+              credentials: { accessKeyId: "deskops-ci-key", secretAccessKey: "deskops-ci-secret" },
+            });
+            await client.send(new CreateBucketCommand({ Bucket: "deskops-e2e-attachments" }));
+            await client.send(new PutBucketCorsCommand({
+              Bucket: "deskops-e2e-attachments",
+              CORSConfiguration: {
+                CORSRules: [{ AllowedOrigins: ["*"], AllowedMethods: ["GET", "PUT", "HEAD"], AllowedHeaders: ["*"] }],
+              },
+            }));
+            client.destroy();
+          '
+
+          nohup node backend/dist/index.js > /tmp/backend.log 2>&1 &
+          BACKEND_PID=$!
+          nohup node backend/dist/workers/attachments.js > /tmp/worker.log 2>&1 &
+          WORKER_PID=$!
+          nohup npm --prefix frontend run preview -- --host localhost --port 4173 --strictPort > /tmp/frontend.log 2>&1 &
+          FRONTEND_PID=$!
+
+          cleanup() {
+            kill $BACKEND_PID $WORKER_PID $FRONTEND_PID 2>/dev/null || true
+            docker rm -f deskops-e2e-s3 || true
+          }
+          trap cleanup EXIT
+
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:4000/ready && curl -fsS http://localhost:4173/login > /dev/null; then
+              break
+            fi
+            sleep 2
+          done
+
+          npx --prefix frontend playwright test
+
+      - name: Upload Playwright reports and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-e2e-artifacts
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+            ${{ runner.temp }}/e2e-screenshots
+          retention-days: 7

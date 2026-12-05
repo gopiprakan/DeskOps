@@ -7,8 +7,7 @@ import {
 } from "./e2e-fixture.mjs";
 
 const SCREENSHOT_DIR =
-  process.env.E2E_SCREENSHOT_DIR ||
-  "C:/Users/GOPIPRAKAN/.gemini/antigravity/brain/1155e829-b971-4677-8165-c46437f2266d";
+  process.env.E2E_SCREENSHOT_DIR || "./test-results/screenshots";
 
 async function signInViaUi(
   page: Page,
