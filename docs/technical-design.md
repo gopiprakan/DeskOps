@@ -140,11 +140,15 @@ Proposed endpoints:
 | POST | /api/v1/auth/logout | Revoke refresh token or all user sessions |
 | GET | /api/v1/auth/me | Get authenticated user claims |
 | GET | /api/v1/tickets | List tickets (stable cursor pagination) |
+| GET | /api/v1/tickets/metrics | Database-aggregated ticket metrics scoped to caller role & tenant |
 | POST | /api/v1/tickets | Create a ticket |
 | GET | /api/v1/tickets/:id | Get ticket details |
 | PATCH | /api/v1/tickets/:id/status | Change ticket status |
 | PATCH | /api/v1/tickets/:id/assign | Assign a technician |
 | GET | /api/v1/tickets/:id/history | View ticket history |
+| GET | /api/v1/properties | Search tenant-scoped properties (`?search=`) |
+| GET | /api/v1/units | Search tenant-scoped units filtered by `?propertyId=` and `?search=` |
+| GET | /api/v1/technicians | Search tenant technicians with `?eligibleForTicketId=` filtering (`ADMIN`, `MANAGER`) |
 | POST | /api/v1/skills | Create an organisation skill (`ADMIN`, `MANAGER`) |
 | GET | /api/v1/skills | List organisation skills |
 | GET | /api/v1/technicians/:userId | View technician profile, skills and property coverage |
@@ -419,22 +423,32 @@ BullMQ workers (`attachments` queue with exponential backoff and dead-letter han
 - Refresh tokens are issued on `/auth/login`, rotated once per use via `/auth/refresh` (storing only SHA-256 hashes in `RefreshToken` with session-family revocation on token reuse and cross-tenant `404` protection), and revocable via `/auth/logout`.
 - `/health` exposes process health and `/ready` checks PostgreSQL connectivity.
 
-### 18.10 Proposed role-by-action matrix
+### 18.10 Role-by-Action Permission Matrix
 
-The project document requires a permission matrix but does not prescribe exact role names or every permission. This initial matrix is a proposal for review.
+Backend routes enforce strict JWT authentication, tenant scoping (`organisationId`), and explicit `requireRole(...)` + resource ownership guards. The table below documents the implemented Phase 1 permission matrix across all four system roles (with provisional rules noted where awaiting mentor sign-off):
 
-| Action | Resident | Technician | Admin / Staff |
-|---|---:|---:|---:|
-| Create a ticket | Own organisation | As permitted by policy | Yes |
-| View a ticket | Own tickets | Assigned/authorised tickets | Organisation scope |
-| Change ticket status | Reopen own `RESOLVED` tickets inside window (proposed, pending mentor confirmation) | Assigned tickets, permitted work transitions (`IN_PROGRESS`, `ON_HOLD`, `RESOLVED`); no reopen | Permitted administrative transitions (`ADMIN`: overrides; `MANAGER`: triage, reopen, close) |
-| Assign a technician | No | No | Yes |
-| Add public comment | Own/authorised tickets | Authorised tickets | Yes |
-| Add internal comment | No | Yes | Yes |
-| View internal comments | No | Yes | Yes |
-| Manage organisation/property/unit | No | No | Permission-controlled |
+| Action / Endpoint | Resident | Technician | Manager | Admin |
+|---|---:|---:|---:|---:|
+| Sign in / refresh / logout / profile (`/api/v1/auth/*`) | Own tenant | Own tenant | Own tenant | Own tenant |
+| Create ticket (`POST /api/v1/tickets`) | Yes | No (`403`) | Yes | Yes |
+| List tickets & dashboard metrics (`GET /api/v1/tickets`, `/metrics`) | Own created | Assigned | All in tenant | All in tenant |
+| View ticket details & history (`GET /api/v1/tickets/:id`, `/history`) | Own created | Assigned | All in tenant | All in tenant |
+| Search properties & units (`GET /api/v1/properties`, `/units`) | Own tenant | Own tenant | Own tenant | Own tenant |
+| Search technicians & eligibility (`GET /api/v1/technicians`) | No (`403`) | No (`403`) | Own tenant | Own tenant |
+| View skills directory & tech profile (`GET /api/v1/skills`, `/technicians/:userId`) | No (`403`) | Own profile + skills | Own tenant | Own tenant |
+| Manage skills & property coverage (`POST/DELETE /skills`, `/coverage`) | No (`403`) | No (`403`) | Own tenant | Own tenant |
+| Triage / close ticket (`PATCH /tickets/:id/status`) | No (`403`) | Work edges (`IN_PROGRESS`, `ON_HOLD`, `RESOLVED`) on assigned | Yes | Yes |
+| Reopen `RESOLVED` → `IN_PROGRESS` (72h proposed window) | Own created | No (`403`) | Yes | Yes |
+| Assign technician (`PATCH /tickets/:id/assign`) | No (`403`) | No (`403`) | Yes | Yes |
+| Merge duplicate ticket (CR-1 `POST /tickets/:id/merge`) | No (`403`) | No (`403`) | Yes | Yes |
+| Add/view `PUBLIC` comments & manage own watchers | Own created | Assigned (view/comment) | Yes | Yes |
+| Add/view `INTERNAL` comments & Socket `:internal` room | No (`403`/filtered) | Assigned | Yes | Yes |
+| Upload initiation & download attachments | Own created | Assigned | Yes | Yes |
+| Complete attachment upload (`POST .../complete`) | Own created (uploader) | Assigned (uploader) | Uploader | Uploader |
+| Send mock inbound email (`POST /api/v1/email/mock`) | No (`403`) | No (`403`) | Yes | Yes |
+| Failed BullMQ job inspection/replay & audit logs (`/admin/*`) | No (`403`) | No (`403`) | No (`403`) | Yes |
 
-The final matrix must be approved and each protected route must have at least one permitted-role test and one denied-role test.
+Every protected endpoint is covered by automated permitted-role, denied-role (`403`), and cross-tenant isolation (`404`) tests.
 
 ### 18.11 Acceptance-criteria traceability
 
