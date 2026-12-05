@@ -13,6 +13,7 @@ import {
   Building2,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { useRealtime } from "../context/RealtimeContext";
 import {
   canAccessAdminConsole,
   canCreateTicket,
@@ -27,12 +28,9 @@ interface NavItem {
   visible: boolean;
 }
 
-export function AppLayout({
-  realtimeConnected = false,
-}: {
-  realtimeConnected?: boolean;
-}) {
+export function AppLayout() {
   const { user, logout } = useAuth();
+  const { connected: realtimeConnected, lastNotice, clearNotice } = useRealtime();
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -220,6 +218,21 @@ export function AppLayout({
           </header>
 
           <main id="main-content" className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6">
+            {lastNotice && (
+              <div
+                role="status"
+                className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs text-sky-950"
+              >
+                <span className="font-medium">{lastNotice.label}</span>
+                <button
+                  type="button"
+                  onClick={clearNotice}
+                  className="font-semibold text-sky-800 hover:underline"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
             <Outlet />
           </main>
         </div>

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import {
@@ -10,9 +10,11 @@ import {
   UserCheck,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { useRealtime } from "../context/RealtimeContext";
 import { apiRequest } from "../lib/api-client";
 import {
   canAssignTicket,
+  canMergeTickets,
   getPermittedStatusTransitions,
 } from "../lib/permissions";
 import {
@@ -25,14 +27,25 @@ import { ErrorBanner } from "../components/ErrorBanner";
 import { PriorityBadge, RoleBadge, StatusBadge } from "../components/StatusBadge";
 import { CommentsSection } from "../components/CommentsSection";
 import { WatchersSection } from "../components/WatchersSection";
+import { AttachmentsSection } from "../components/AttachmentsSection";
+import { MergeTicketSection } from "../components/MergeTicketSection";
 
 export function TicketDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
+  const { joinTicket, leaveTicket } = useRealtime();
   const queryClient = useQueryClient();
 
   const [statusNote, setStatusNote] = useState("");
   const [technicianId, setTechnicianId] = useState("");
+
+  useEffect(() => {
+    if (!id) return;
+    joinTicket(id);
+    return () => {
+      leaveTicket(id);
+    };
+  }, [id, joinTicket, leaveTicket]);
 
   const ticketQuery = useQuery({
     queryKey: ["ticket", id],
@@ -330,6 +343,11 @@ export function TicketDetailPage() {
 
           <CommentsSection ticketId={ticket.id} />
 
+          <AttachmentsSection
+            ticketId={ticket.id}
+            disabled={Boolean(ticket.mergedIntoTicketId)}
+          />
+
           {/* Chronological Event Timeline */}
           <section
             aria-labelledby="history-heading"
@@ -439,6 +457,12 @@ export function TicketDetailPage() {
           </section>
 
           <WatchersSection ticketId={ticket.id} />
+
+          {canMergeTickets(user.role) &&
+            ticket.status !== "CLOSED" &&
+            !ticket.mergedIntoTicketId && (
+              <MergeTicketSection targetTicketId={ticket.id} />
+            )}
         </div>
       </div>
     </div>
