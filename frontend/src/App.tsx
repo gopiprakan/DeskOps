@@ -5,6 +5,9 @@ import { AppLayout } from "./components/AppLayout";
 import { ProtectedRoute, RoleGuard } from "./components/ProtectedRoute";
 import { LoginPage } from "./pages/LoginPage";
 import { DashboardPage } from "./pages/DashboardPage";
+import { TicketsListPage } from "./pages/TicketsListPage";
+import { CreateTicketPage } from "./pages/CreateTicketPage";
+import { TicketDetailPage } from "./pages/TicketDetailPage";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -37,19 +40,16 @@ export function AppRoutes() {
       >
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
         <Route path="/dashboard" element={<DashboardPage />} />
-        <Route path="/tickets" element={<PlaceholderPage title="Tickets" />} />
+        <Route path="/tickets" element={<TicketsListPage />} />
         <Route
           path="/tickets/new"
           element={
             <RoleGuard allowedRoles={["ADMIN", "MANAGER", "RESIDENT"]}>
-              <PlaceholderPage title="New Ticket" />
+              <CreateTicketPage />
             </RoleGuard>
           }
         />
-        <Route
-          path="/tickets/:id"
-          element={<PlaceholderPage title="Ticket Detail" />}
-        />
+        <Route path="/tickets/:id" element={<TicketDetailPage />} />
         <Route
           path="/technicians"
           element={
