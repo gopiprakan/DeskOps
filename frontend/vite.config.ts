@@ -6,7 +6,7 @@ const backendTarget = process.env.VITE_BACKEND_PROXY_TARGET || "http://127.0.0.1
 export default defineConfig({
   plugins: [react()],
   server: {
-    host: "127.0.0.1",
+    host: "localhost",
     port: 5173,
     proxy: {
       "/api": {
@@ -18,6 +18,21 @@ export default defineConfig({
         changeOrigin: true,
       },
       "/ready": {
+        target: backendTarget,
+        changeOrigin: true,
+      },
+      "/socket.io": {
+        target: backendTarget,
+        changeOrigin: true,
+        ws: true,
+      },
+    },
+  },
+  preview: {
+    host: "localhost",
+    port: 4173,
+    proxy: {
+      "/api": {
         target: backendTarget,
         changeOrigin: true,
       },

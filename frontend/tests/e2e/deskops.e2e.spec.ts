@@ -1,0 +1,303 @@
+import path from "node:path";
+import { expect, Page, test } from "@playwright/test";
+import {
+  cleanupE2EOrgFixture,
+  createE2EOrgFixture,
+  disconnectE2EPrisma,
+} from "./e2e-fixture.mjs";
+
+const SCREENSHOT_DIR =
+  process.env.E2E_SCREENSHOT_DIR ||
+  "C:/Users/GOPIPRAKAN/.gemini/antigravity/brain/1155e829-b971-4677-8165-c46437f2266d";
+
+async function signInViaUi(
+  page: Page,
+  creds: { organisationId: string; email: string; password: string }
+) {
+  await page.goto("/login");
+  await page.getByLabel("Organisation ID").fill(creds.organisationId);
+  await page.getByLabel("Work Email").fill(creds.email);
+  await page.getByLabel("Password").fill(creds.password);
+  await page.getByRole("button", { name: /sign in/i }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(
+    page.getByRole("heading", { name: "Operations Overview" })
+  ).toBeVisible();
+}
+
+test.describe("DeskOps Phase 1 End-to-End Journeys", () => {
+  test.setTimeout(90_000);
+  let fixture: Awaited<ReturnType<typeof createE2EOrgFixture>>;
+
+  test.beforeAll(async () => {
+    fixture = await createE2EOrgFixture();
+  });
+
+  test.afterAll(async () => {
+    await cleanupE2EOrgFixture(fixture?.organisationId);
+    await disconnectE2EPrisma();
+  });
+
+  test("complete multi-role ticket lifecycle, RBAC navigation, comments/watchers, Socket.io realtime, CR-1 merge, skills, and admin audit console", async ({
+    browser,
+  }) => {
+    const residentCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const managerCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const techCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const adminCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+
+    const residentPage = await residentCtx.newPage();
+    const managerPage = await managerCtx.newPage();
+    const techPage = await techCtx.newPage();
+    const adminPage = await adminCtx.newPage();
+
+    try {
+      // 1. Unauthenticated access redirects to /login
+      await residentPage.goto("/dashboard");
+      await expect(residentPage).toHaveURL(/\/login$/);
+      await residentPage.screenshot({
+        path: path.join(SCREENSHOT_DIR, "e2e-login.png"),
+      });
+
+      // 2. Resident signs in and sees RBAC-scoped navigation
+      await signInViaUi(residentPage, {
+        organisationId: fixture.organisationId,
+        email: fixture.resident.email,
+        password: fixture.password,
+      });
+
+      const resNav = residentPage.getByRole("navigation", {
+        name: "Primary navigation",
+      });
+      await expect(resNav.getByRole("link", { name: "New Ticket" })).toBeVisible();
+      await expect(
+        resNav.getByRole("link", { name: "Skills & Coverage" })
+      ).toHaveCount(0);
+      await expect(resNav.getByRole("link", { name: "Audit Logs" })).toHaveCount(0);
+
+      // Direct restricted navigation blocked cleanly
+      await residentPage.goto("/admin/audit-logs");
+      await expect(
+        residentPage.getByRole("heading", { name: "Access Restricted" })
+      ).toBeVisible();
+
+      // 3. Resident creates a maintenance ticket via UI
+      await residentPage.goto("/tickets/new");
+      await residentPage.getByLabel("Property ID *").fill(fixture.propertyId);
+      await residentPage.getByLabel("Unit ID *").fill(fixture.unitId);
+      await residentPage.getByLabel("Priority").selectOption("HIGH");
+      await residentPage
+        .getByLabel("Summary Title *")
+        .fill("E2E Chiller Seal Leak");
+      await residentPage
+        .getByLabel("Detailed Description *")
+        .fill("Frost buildup on Bay 01 intake valve.");
+      await residentPage
+        .getByLabel("Temperature-Controlled Environment / Asset")
+        .check();
+      await residentPage.getByLabel("Temperature Zone *").fill("Cold Bay 01");
+      await residentPage
+        .getByLabel("Initial Temperature Reading (°C) *")
+        .fill("4.2");
+
+      await residentPage.getByRole("button", { name: /create ticket/i }).click();
+      await expect(residentPage).toHaveURL(/\/tickets\/(?!new$)[a-z0-9_-]+$/i);
+      const ticketUrl = residentPage.url();
+      const primaryTicketId = ticketUrl.split("/").pop()!;
+
+      await expect(
+        residentPage.getByRole("heading", { name: "E2E Chiller Seal Leak" })
+      ).toBeVisible();
+
+      // Resident subscribes as watcher and adds public comment (INTERNAL radio is hidden)
+      await residentPage.getByRole("button", { name: /watch ticket/i }).click();
+      await expect(
+        residentPage.getByRole("button", { name: /unwatch/i })
+      ).toBeVisible();
+      await expect(
+        residentPage.getByText(/INTERNAL \(staff only\)/i)
+      ).toHaveCount(0);
+
+      await residentPage
+        .getByLabel("Add Comment")
+        .fill("Resident initial public note");
+      await residentPage.getByRole("button", { name: /post comment/i }).click();
+      await expect(
+        residentPage.getByText("Resident initial public note")
+      ).toBeVisible();
+
+      // Capture live dashboard screenshot as Manager
+      await signInViaUi(managerPage, {
+        organisationId: fixture.organisationId,
+        email: fixture.manager.email,
+        password: fixture.password,
+      });
+      await expect(managerPage.getByText("E2E Chiller Seal Leak")).toBeVisible();
+      await managerPage.screenshot({
+        path: path.join(SCREENSHOT_DIR, "e2e-dashboard.png"),
+      });
+
+      // Manager navigates to tickets list screenshot & opens ticket
+      await managerPage.goto("/tickets");
+      await expect(managerPage.getByText("E2E Chiller Seal Leak")).toBeVisible();
+      await managerPage.screenshot({
+        path: path.join(SCREENSHOT_DIR, "e2e-tickets-list.png"),
+      });
+
+      await managerPage.goto(`/tickets/${primaryTicketId}`);
+      await expect(
+        managerPage.getByText("Live updates active")
+      ).toBeVisible();
+      await expect(
+        residentPage.getByText("Live updates active")
+      ).toBeVisible();
+
+      // 4. Manager triages and assigns Technician
+      await managerPage.getByRole("button", { name: /move to triaged/i }).click();
+      await expect(
+        managerPage.getByRole("heading", { name: "Assign Technician" })
+      ).toBeVisible();
+      await managerPage
+        .getByLabel("Technician User ID")
+        .fill(fixture.technician.id);
+      await managerPage.getByRole("button", { name: /^assign$/i }).click();
+      await expect(managerPage.getByText("ASSIGNED").first()).toBeVisible();
+
+      // Real-time visibility test: Manager posts INTERNAL and PUBLIC comments
+      await managerPage
+        .getByLabel("Add Comment")
+        .fill("Confidential internal dispatch note");
+      await managerPage.getByLabel(/INTERNAL \(staff only\)/i).check();
+      await managerPage.getByRole("button", { name: /post comment/i }).click();
+      await expect(
+        managerPage.getByText("Confidential internal dispatch note")
+      ).toBeVisible();
+
+      await managerPage
+        .getByLabel("Add Comment")
+        .fill("Manager public ETA update");
+      await managerPage.getByLabel(/PUBLIC \(visible to resident\)/i).check();
+      await managerPage.getByRole("button", { name: /post comment/i }).click();
+      await expect(
+        managerPage.getByText("Manager public ETA update")
+      ).toBeVisible();
+
+      // Resident context receives PUBLIC comment via Socket.io without reload, and NEVER sees INTERNAL
+      await expect(
+        residentPage.getByText("Manager public ETA update")
+      ).toBeVisible();
+      await expect(
+        residentPage.getByText("Confidential internal dispatch note")
+      ).toHaveCount(0);
+
+      // 5. Technician signs in, verifies own skills/coverage, completes work -> RESOLVED
+      await signInViaUi(techPage, {
+        organisationId: fixture.organisationId,
+        email: fixture.technician.email,
+        password: fixture.password,
+      });
+      const techNav = techPage.getByRole("navigation", {
+        name: "Primary navigation",
+      });
+      await expect(techNav.getByRole("link", { name: "New Ticket" })).toHaveCount(0);
+
+      await techPage.goto("/technicians");
+      await expect(
+        techPage.locator("#main-content").getByText(fixture.technician.name)
+      ).toBeVisible();
+      await expect(
+        techPage.locator("#main-content").getByText("Refrigeration").first()
+      ).toBeVisible();
+      await techPage.screenshot({
+        path: path.join(SCREENSHOT_DIR, "e2e-technicians.png"),
+      });
+
+      await techPage.goto(`/tickets/${primaryTicketId}`);
+      await techPage
+        .getByRole("button", { name: /move to in progress/i })
+        .click();
+      await expect(
+        techPage.getByRole("button", { name: /move to on hold/i })
+      ).toBeVisible();
+      await techPage.getByRole("button", { name: /move to on hold/i }).click();
+      await expect(
+        techPage.getByRole("button", { name: /move to in progress/i })
+      ).toBeVisible();
+      await techPage
+        .getByRole("button", { name: /move to in progress/i })
+        .click();
+      await techPage.getByRole("button", { name: /move to resolved/i }).click();
+      await expect(techPage.getByText("RESOLVED").first()).toBeVisible();
+
+      // 6. Resident reopens RESOLVED -> IN_PROGRESS, then Manager closes after Tech resolves
+      await residentPage.reload();
+      await residentPage
+        .getByRole("button", { name: /reopen ticket \(in progress\)/i })
+        .click();
+      await expect(residentPage.getByText("IN PROGRESS").first()).toBeVisible();
+
+      await techPage.reload();
+      await techPage.getByRole("button", { name: /move to resolved/i }).click();
+
+      await managerPage.reload();
+      await managerPage.screenshot({
+        path: path.join(SCREENSHOT_DIR, "e2e-ticket-detail.png"),
+      });
+
+      // 7. Create a duplicate ticket as Resident, then merge via CR-1 as Manager before closing
+      await residentPage.goto("/tickets/new");
+      await residentPage.getByLabel("Property ID *").fill(fixture.propertyId);
+      await residentPage.getByLabel("Unit ID *").fill(fixture.unitId);
+      await residentPage
+        .getByLabel("Summary Title *")
+        .fill("E2E Duplicate Chiller Report");
+      await residentPage
+        .getByLabel("Detailed Description *")
+        .fill("Duplicate submission for Bay 01.");
+      await residentPage.getByRole("button", { name: /create ticket/i }).click();
+      await expect(residentPage).toHaveURL(/\/tickets\/(?!new$)[a-z0-9_-]+$/i);
+      const duplicateTicketId = residentPage.url().split("/").pop()!;
+
+      await managerPage.goto(`/tickets/${primaryTicketId}`);
+      await managerPage
+        .getByLabel("Duplicate Ticket ID")
+        .fill(duplicateTicketId);
+      await managerPage
+        .getByRole("button", { name: /merge duplicate into this ticket/i })
+        .click();
+      await expect(
+        managerPage.getByText(/Merged duplicate/i).first()
+      ).toBeVisible();
+
+      await managerPage.getByRole("button", { name: /move to closed/i }).click();
+      await expect(managerPage.getByText("CLOSED").first()).toBeVisible();
+
+      // 8. Admin console: verify Audit Logs & Failed Jobs queue view + Sign out
+      await signInViaUi(adminPage, {
+        organisationId: fixture.organisationId,
+        email: fixture.admin.email,
+        password: fixture.password,
+      });
+
+      await adminPage.goto("/admin/audit-logs");
+      await expect(adminPage.getByText("TICKET_MERGED").first()).toBeVisible();
+      await adminPage.screenshot({
+        path: path.join(SCREENSHOT_DIR, "e2e-admin-audit.png"),
+      });
+
+      await adminPage.goto("/admin/queues");
+      await expect(
+        adminPage.getByRole("heading", { name: "Failed Background Jobs" })
+      ).toBeVisible();
+
+      // Sign out verifies clean logout & redirect
+      await adminPage.getByRole("button", { name: /sign out/i }).click();
+      await expect(adminPage).toHaveURL(/\/login$/);
+    } finally {
+      await residentCtx.close();
+      await managerCtx.close();
+      await techCtx.close();
+      await adminCtx.close();
+    }
+  });
+});
