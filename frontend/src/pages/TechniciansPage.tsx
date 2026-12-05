@@ -1,16 +1,18 @@
 import React, { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
-import { Building2, Plus, Search, Trash2, Wrench } from "lucide-react";
+import { Building2, Plus, Trash2, Wrench } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { apiRequest } from "../lib/api-client";
 import { canManageSkillsAndCoverage } from "../lib/permissions";
 import {
+  PropertyOption,
   SkillItem,
+  TechnicianLookupItem,
   TechnicianProfileDetail,
-  TicketsListResponse,
 } from "../types/api";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { SearchableSelect } from "../components/SearchableSelect";
 
 const createSkillSchema = z.object({
   name: z.string().trim().min(1, "Skill name is required").max(120),
@@ -23,9 +25,6 @@ export function TechniciansPage() {
 
   const [newSkillName, setNewSkillName] = useState("");
   const [skillValidationError, setSkillValidationError] = useState<string | null>(null);
-  const [lookupInput, setLookupInput] = useState(
-    user?.role === "TECHNICIAN" ? user.id : ""
-  );
   const [selectedTechUserId, setSelectedTechUserId] = useState(
     user?.role === "TECHNICIAN" ? user.id : ""
   );
@@ -38,28 +37,52 @@ export function TechniciansPage() {
       apiRequest<{ count: number; skills: SkillItem[] }>("/api/v1/skills"),
   });
 
-  // Discover real technicians and properties from accessible tickets (no invented data)
-  const ticketsQuery = useQuery({
-    queryKey: ["tickets", "skills-discovery", user?.organisationId],
-    queryFn: () => apiRequest<TicketsListResponse>("/api/v1/tickets?limit=50"),
+  const techniciansQuery = useQuery({
+    queryKey: ["lookup-technicians", user?.organisationId],
+    queryFn: () =>
+      apiRequest<{ count: number; technicians: TechnicianLookupItem[] }>(
+        "/api/v1/technicians"
+      ),
     enabled: canManage,
   });
 
-  const discoveredTechnicians = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const t of ticketsQuery.data?.tickets ?? []) {
-      if (t.assignedTo) map.set(t.assignedTo.id, t.assignedTo.name);
-    }
-    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
-  }, [ticketsQuery.data]);
+  const propertiesQuery = useQuery({
+    queryKey: ["lookup-properties", user?.organisationId],
+    queryFn: () =>
+      apiRequest<{ count: number; properties: PropertyOption[] }>(
+        "/api/v1/properties"
+      ),
+    enabled: canManage,
+  });
 
-  const discoveredProperties = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const t of ticketsQuery.data?.tickets ?? []) {
-      map.set(t.propertyId, t.property.name);
-    }
-    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
-  }, [ticketsQuery.data]);
+  const technicianOptions = useMemo(
+    () =>
+      (techniciansQuery.data?.technicians ?? []).map((t) => ({
+        value: t.userId,
+        label: t.user.name,
+        hint: `${t.user.email} · ${t.availability ? "Available" : "Unavailable"}`,
+      })),
+    [techniciansQuery.data]
+  );
+
+  const propertyOptions = useMemo(
+    () =>
+      (propertiesQuery.data?.properties ?? []).map((p) => ({
+        value: p.id,
+        label: p.name,
+        hint: p.address,
+      })),
+    [propertiesQuery.data]
+  );
+
+  const skillOptions = useMemo(
+    () =>
+      (skillsQuery.data?.skills ?? []).map((s) => ({
+        value: s.id,
+        label: s.name,
+      })),
+    [skillsQuery.data]
+  );
 
   const profileQuery = useQuery({
     queryKey: ["technician-profile", selectedTechUserId],
@@ -151,13 +174,6 @@ export function TechniciansPage() {
     }
     setSkillValidationError(null);
     createSkillMutation.mutate(parsed.data.name);
-  };
-
-  const handleLookupSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (lookupInput.trim()) {
-      setSelectedTechUserId(lookupInput.trim());
-    }
   };
 
   const skills = skillsQuery.data?.skills ?? [];
@@ -260,46 +276,22 @@ export function TechniciansPage() {
           </div>
 
           {canManage && (
-            <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
-              {discoveredTechnicians.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-medium text-slate-600">
-                    From tickets:
-                  </span>
-                  {discoveredTechnicians.map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => {
-                        setLookupInput(t.id);
-                        setSelectedTechUserId(t.id);
-                      }}
-                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100"
-                    >
-                      {t.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <form onSubmit={handleLookupSubmit} className="flex flex-wrap gap-2">
-                <input
-                  type="text"
-                  value={lookupInput}
-                  onChange={(e) => setLookupInput(e.target.value)}
-                  placeholder="Enter Technician User ID"
-                  aria-label="Technician User ID"
-                  className="min-w-[220px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono text-slate-900 focus:border-sky-600 focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
-                >
-                  <Search className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Load Profile</span>
-                </button>
-              </form>
-            </div>
+            <SearchableSelect
+              id="technician-directory-select"
+              label="Select Technician"
+              value={selectedTechUserId}
+              onChange={(nextUserId) => {
+                setSelectedTechUserId(nextUserId);
+                setSkillToAssign("");
+                setPropertyToAssign("");
+              }}
+              options={technicianOptions}
+              allowClear
+              placeholder="Choose a technician in your organisation..."
+              searchPlaceholder="Search technicians by name or email..."
+              isLoading={techniciansQuery.isLoading}
+              emptyMessage="No technicians found in this organisation"
+            />
           )}
 
           {profileQuery.error ? <ErrorBanner error={profileQuery.error} /> : null}
@@ -372,25 +364,26 @@ export function TechniciansPage() {
                 )}
 
                 {canManage && (
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    <select
-                      value={skillToAssign}
-                      onChange={(e) => setSkillToAssign(e.target.value)}
-                      aria-label="Select skill to assign"
-                      className="min-w-[200px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900"
-                    >
-                      <option value="">Choose a skill to assign…</option>
-                      {skills.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="flex flex-wrap items-end gap-2 pt-1">
+                    <div className="min-w-[220px] flex-1">
+                      <SearchableSelect
+                        id="assign-skill-select"
+                        label="Assign Skill"
+                        value={skillToAssign}
+                        onChange={setSkillToAssign}
+                        options={skillOptions}
+                        allowClear
+                        placeholder="Choose a skill to assign..."
+                        searchPlaceholder="Search organisation skills..."
+                        isLoading={skillsQuery.isLoading}
+                        emptyMessage="No skills available"
+                      />
+                    </div>
                     <button
                       type="button"
                       disabled={!skillToAssign || assignSkillMutation.isPending}
                       onClick={() => assignSkillMutation.mutate(skillToAssign)}
-                      className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                      className="rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
                     >
                       Assign Skill
                     </button>
@@ -440,43 +433,33 @@ export function TechniciansPage() {
                 )}
 
                 {canManage && (
-                  <div className="space-y-2 pt-1">
-                    {discoveredProperties.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {discoveredProperties.map((prop) => (
-                          <button
-                            key={prop.id}
-                            type="button"
-                            onClick={() => setPropertyToAssign(prop.id)}
-                            className="rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
-                          >
-                            {prop.name}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    <div className="flex flex-wrap gap-2">
-                      <input
-                        type="text"
+                  <div className="flex flex-wrap items-end gap-2 pt-1">
+                    <div className="min-w-[220px] flex-1">
+                      <SearchableSelect
+                        id="assign-coverage-select"
+                        label="Add Property Coverage"
                         value={propertyToAssign}
-                        onChange={(e) => setPropertyToAssign(e.target.value)}
-                        placeholder="Enter Property ID"
-                        aria-label="Property ID for coverage"
-                        className="min-w-[200px] flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-mono text-slate-900"
+                        onChange={setPropertyToAssign}
+                        options={propertyOptions}
+                        allowClear
+                        placeholder="Select a property to cover..."
+                        searchPlaceholder="Search properties by name or address..."
+                        isLoading={propertiesQuery.isLoading}
+                        emptyMessage="No properties available in this organisation"
                       />
-                      <button
-                        type="button"
-                        disabled={
-                          !propertyToAssign.trim() || addCoverageMutation.isPending
-                        }
-                        onClick={() =>
-                          addCoverageMutation.mutate(propertyToAssign.trim())
-                        }
-                        className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-                      >
-                        Add Coverage
-                      </button>
                     </div>
+                    <button
+                      type="button"
+                      disabled={
+                        !propertyToAssign.trim() || addCoverageMutation.isPending
+                      }
+                      onClick={() =>
+                        addCoverageMutation.mutate(propertyToAssign.trim())
+                      }
+                      className="rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      Add Coverage
+                    </button>
                   </div>
                 )}
               </div>

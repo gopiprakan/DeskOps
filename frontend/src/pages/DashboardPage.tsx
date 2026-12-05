@@ -13,7 +13,7 @@ import {
 import { useAuth } from "../context/AuthContext";
 import { apiRequest } from "../lib/api-client";
 import { canCreateTicket } from "../lib/permissions";
-import { TicketStatus, TicketsListResponse } from "../types/api";
+import { TicketMetricsResponse, TicketStatus, TicketsListResponse } from "../types/api";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { PriorityBadge, StatusBadge } from "../components/StatusBadge";
 
@@ -30,54 +30,35 @@ const ALL_STATUSES: TicketStatus[] = [
 export function DashboardPage() {
   const { user } = useAuth();
 
+  const metricsQuery = useQuery({
+    queryKey: ["tickets", "metrics", user?.organisationId, user?.id],
+    queryFn: () => apiRequest<TicketMetricsResponse>("/api/v1/tickets/metrics"),
+  });
+
   const ticketsQuery = useQuery({
     queryKey: ["tickets", "dashboard", user?.organisationId, user?.id],
-    queryFn: () => apiRequest<TicketsListResponse>("/api/v1/tickets?limit=100"),
+    queryFn: () => apiRequest<TicketsListResponse>("/api/v1/tickets?limit=8"),
   });
 
   if (!user) return null;
 
   const tickets = ticketsQuery.data?.tickets ?? [];
-  const hasMore = ticketsQuery.data?.pagination?.hasMore ?? false;
+  const metrics = metricsQuery.data?.metrics;
 
-  const byStatus = ALL_STATUSES.reduce<Record<TicketStatus, number>>(
-    (acc, st) => {
-      acc[st] = 0;
-      return acc;
-    },
-    {
-      NEW: 0,
-      TRIAGED: 0,
-      ASSIGNED: 0,
-      IN_PROGRESS: 0,
-      ON_HOLD: 0,
-      RESOLVED: 0,
-      CLOSED: 0,
-    }
-  );
+  const byStatus: Record<TicketStatus, number> = metrics?.byStatus ?? {
+    NEW: 0,
+    TRIAGED: 0,
+    ASSIGNED: 0,
+    IN_PROGRESS: 0,
+    ON_HOLD: 0,
+    RESOLVED: 0,
+    CLOSED: 0,
+  };
 
-  for (const t of tickets) {
-    byStatus[t.status] = (byStatus[t.status] ?? 0) + 1;
-  }
-
-  const openCount =
-    byStatus.NEW +
-    byStatus.TRIAGED +
-    byStatus.ASSIGNED +
-    byStatus.IN_PROGRESS +
-    byStatus.ON_HOLD;
-  const highUrgentOpen = tickets.filter(
-    (t) =>
-      t.status !== "RESOLVED" &&
-      t.status !== "CLOSED" &&
-      (t.priority === "HIGH" || t.priority === "URGENT")
-  ).length;
-  const tempControlledOpen = tickets.filter(
-    (t) =>
-      t.isTemperatureControlled &&
-      t.status !== "RESOLVED" &&
-      t.status !== "CLOSED"
-  ).length;
+  const openCount = metrics?.open ?? 0;
+  const highUrgentOpen = metrics?.highUrgentOpen ?? 0;
+  const tempControlledOpen = metrics?.tempControlledOpen ?? 0;
+  const metricsLoading = metricsQuery.isLoading;
 
   return (
     <div className="space-y-6">
@@ -112,6 +93,7 @@ export function DashboardPage() {
         </div>
       </div>
 
+      {metricsQuery.error ? <ErrorBanner error={metricsQuery.error} /> : null}
       {ticketsQuery.error ? <ErrorBanner error={ticketsQuery.error} /> : null}
 
       {/* KPI Cards */}
@@ -124,7 +106,7 @@ export function DashboardPage() {
             <Activity className="h-4 w-4 text-sky-600" aria-hidden="true" />
           </div>
           <p className="mt-3 text-3xl font-bold text-slate-900">
-            {ticketsQuery.isLoading ? "—" : openCount}
+            {metricsLoading ? "—" : openCount}
           </p>
           <p className="mt-1 text-xs text-slate-500">
             Open tickets across NEW through ON HOLD
@@ -139,7 +121,7 @@ export function DashboardPage() {
             <AlertTriangle className="h-4 w-4 text-amber-600" aria-hidden="true" />
           </div>
           <p className="mt-3 text-3xl font-bold text-slate-900">
-            {ticketsQuery.isLoading ? "—" : highUrgentOpen}
+            {metricsLoading ? "—" : highUrgentOpen}
           </p>
           <p className="mt-1 text-xs text-slate-500">
             Priority items requiring rapid attention
@@ -154,7 +136,7 @@ export function DashboardPage() {
             <Thermometer className="h-4 w-4 text-indigo-600" aria-hidden="true" />
           </div>
           <p className="mt-3 text-3xl font-bold text-slate-900">
-            {ticketsQuery.isLoading ? "—" : tempControlledOpen}
+            {metricsLoading ? "—" : tempControlledOpen}
           </p>
           <p className="mt-1 text-xs text-slate-500">
             Active cold-chain / HVAC monitored jobs
@@ -169,7 +151,7 @@ export function DashboardPage() {
             <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
           </div>
           <p className="mt-3 text-3xl font-bold text-slate-900">
-            {ticketsQuery.isLoading ? "—" : byStatus.RESOLVED + byStatus.CLOSED}
+            {metricsLoading ? "—" : byStatus.RESOLVED + byStatus.CLOSED}
           </p>
           <p className="mt-1 text-xs text-slate-500">
             {byStatus.RESOLVED} awaiting closure · {byStatus.CLOSED} closed
@@ -189,11 +171,11 @@ export function DashboardPage() {
           >
             Ticket Lifecycle Distribution
           </h2>
-          {hasMore && (
+          {metrics ? (
             <span className="text-xs text-slate-500">
-              Computed from latest 100 accessible tickets
+              Aggregated across all {metrics.total} accessible tickets
             </span>
-          )}
+          ) : null}
         </div>
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
           {ALL_STATUSES.map((status) => (
@@ -204,7 +186,7 @@ export function DashboardPage() {
             >
               <StatusBadge status={status} />
               <p className="mt-2 text-xl font-bold text-slate-900">
-                {ticketsQuery.isLoading ? "—" : byStatus[status]}
+                {metricsLoading ? "—" : byStatus[status]}
               </p>
             </Link>
           ))}

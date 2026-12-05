@@ -11,7 +11,7 @@ import { AdminQueuesPage } from "./AdminQueuesPage";
 describe("TechniciansPage, AdminAuditLogsPage, and AdminQueuesPage", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    window.sessionStorage.clear();
+    window.localStorage.clear();
   });
 
   function wrap(ui: React.ReactNode) {

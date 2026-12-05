@@ -11,7 +11,7 @@ import { CommentsSection } from "../components/CommentsSection";
 describe("Ticket Lifecycle, Pagination, Create & Comments UI", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    window.sessionStorage.clear();
+    window.localStorage.clear();
   });
 
   function renderWithProviders(ui: React.ReactNode, initialPath = "/tickets") {
@@ -120,9 +120,8 @@ describe("Ticket Lifecycle, Pagination, Create & Comments UI", () => {
         JSON.stringify({
           message: "OK",
           count: 0,
-          tickets: [],
-          nextCursor: null,
-          pagination: { limit: 25, hasMore: false, nextCursor: null },
+          properties: [],
+          units: [],
         }),
         { status: 200 }
       )

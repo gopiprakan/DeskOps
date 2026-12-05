@@ -7,17 +7,19 @@ import { useAuth } from "../context/AuthContext";
 import { apiRequest } from "../lib/api-client";
 import { canViewSkillsAndCoverage } from "../lib/permissions";
 import {
+  PropertyOption,
   SkillItem,
   TicketDetailResponse,
   TicketPriority,
-  TicketsListResponse,
+  UnitOption,
 } from "../types/api";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { SearchableSelect } from "../components/SearchableSelect";
 
 const createTicketSchema = z
   .object({
-    propertyId: z.string().trim().min(1, "Property ID is required"),
-    unitId: z.string().trim().min(1, "Unit ID is required"),
+    propertyId: z.string().trim().min(1, "Property is required"),
+    unitId: z.string().trim().min(1, "Unit is required"),
     residentId: z.string().trim().optional(),
     requiredSkillId: z.string().trim().optional(),
     title: z.string().trim().min(1, "Title is required").max(500),
@@ -70,10 +72,22 @@ export function CreateTicketPage() {
   const [temperatureReading, setTemperatureReading] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  // Discover real Property/Unit pairs already seen on accessible tickets (no invented data)
-  const existingTicketsQuery = useQuery({
-    queryKey: ["tickets", "suggestions", user?.organisationId, user?.id],
-    queryFn: () => apiRequest<TicketsListResponse>("/api/v1/tickets?limit=25"),
+  const propertiesQuery = useQuery({
+    queryKey: ["lookup-properties", user?.organisationId],
+    queryFn: () =>
+      apiRequest<{ count: number; properties: PropertyOption[] }>(
+        "/api/v1/properties"
+      ),
+    enabled: Boolean(user),
+  });
+
+  const unitsQuery = useQuery({
+    queryKey: ["lookup-units", user?.organisationId, propertyId],
+    queryFn: () =>
+      apiRequest<{ count: number; units: UnitOption[] }>(
+        `/api/v1/units?propertyId=${encodeURIComponent(propertyId)}`
+      ),
+    enabled: Boolean(user && propertyId),
   });
 
   const skillsQuery = useQuery({
@@ -83,24 +97,34 @@ export function CreateTicketPage() {
     enabled: Boolean(user && canViewSkillsAndCoverage(user.role)),
   });
 
-  const unitSuggestions = useMemo(() => {
-    const seen = new Map<
-      string,
-      { propertyId: string; propertyName: string; unitId: string; unitNumber: string }
-    >();
-    for (const t of existingTicketsQuery.data?.tickets ?? []) {
-      const key = `${t.propertyId}:${t.unitId}`;
-      if (!seen.has(key)) {
-        seen.set(key, {
-          propertyId: t.propertyId,
-          propertyName: t.property.name,
-          unitId: t.unitId,
-          unitNumber: t.unit.unitNumber,
-        });
-      }
-    }
-    return Array.from(seen.values());
-  }, [existingTicketsQuery.data]);
+  const propertyOptions = useMemo(
+    () =>
+      (propertiesQuery.data?.properties ?? []).map((p) => ({
+        value: p.id,
+        label: p.name,
+        hint: p.address,
+      })),
+    [propertiesQuery.data]
+  );
+
+  const unitOptions = useMemo(
+    () =>
+      (unitsQuery.data?.units ?? []).map((u) => ({
+        value: u.id,
+        label: `Unit ${u.unitNumber}`,
+        hint: u.property.name,
+      })),
+    [unitsQuery.data]
+  );
+
+  const skillOptions = useMemo(
+    () =>
+      (skillsQuery.data?.skills ?? []).map((s) => ({
+        value: s.id,
+        label: s.name,
+      })),
+    [skillsQuery.data]
+  );
 
   const createMutation = useMutation({
     mutationFn: (payload: Record<string, unknown>) =>
@@ -164,7 +188,7 @@ export function CreateTicketPage() {
     });
   };
 
-  const skills = skillsQuery.data?.skills ?? [];
+  const canSelectSkill = canViewSkillsAndCoverage(user.role);
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -184,78 +208,48 @@ export function CreateTicketPage() {
         </p>
       </div>
 
-      {unitSuggestions.length > 0 && (
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Quick-fill Location from Recent Tickets
-          </p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {unitSuggestions.map((s) => (
-              <button
-                key={`${s.propertyId}:${s.unitId}`}
-                type="button"
-                onClick={() => {
-                  setPropertyId(s.propertyId);
-                  setUnitId(s.unitId);
-                }}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100"
-              >
-                {s.propertyName} — Unit {s.unitNumber}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
       <form
         onSubmit={handleSubmit}
         noValidate
         className="space-y-5 rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
       >
         {createMutation.error ? <ErrorBanner error={createMutation.error} /> : null}
+        {propertiesQuery.error ? <ErrorBanner error={propertiesQuery.error} /> : null}
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label
-              htmlFor="propertyId"
-              className="block text-sm font-medium text-slate-800"
-            >
-              Property ID *
-            </label>
-            <input
-              id="propertyId"
-              type="text"
-              value={propertyId}
-              onChange={(e) => setPropertyId(e.target.value)}
-              className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900 focus:border-sky-600 focus:outline-none"
-            />
-            {fieldErrors.propertyId && (
-              <p className="mt-1 text-xs text-red-700" role="alert">
-                {fieldErrors.propertyId}
-              </p>
-            )}
-          </div>
+          <SearchableSelect
+            id="propertyId"
+            label="Property"
+            required
+            value={propertyId}
+            onChange={(nextPropId) => {
+              setPropertyId(nextPropId);
+              setUnitId("");
+            }}
+            options={propertyOptions}
+            placeholder="Select a property..."
+            searchPlaceholder="Search properties by name or address..."
+            isLoading={propertiesQuery.isLoading}
+            emptyMessage="No properties available in this organisation"
+            error={fieldErrors.propertyId}
+          />
 
-          <div>
-            <label
-              htmlFor="unitId"
-              className="block text-sm font-medium text-slate-800"
-            >
-              Unit ID *
-            </label>
-            <input
-              id="unitId"
-              type="text"
-              value={unitId}
-              onChange={(e) => setUnitId(e.target.value)}
-              className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900 focus:border-sky-600 focus:outline-none"
-            />
-            {fieldErrors.unitId && (
-              <p className="mt-1 text-xs text-red-700" role="alert">
-                {fieldErrors.unitId}
-              </p>
-            )}
-          </div>
+          <SearchableSelect
+            id="unitId"
+            label="Unit"
+            required
+            value={unitId}
+            onChange={setUnitId}
+            options={unitOptions}
+            disabled={!propertyId}
+            placeholder={
+              propertyId ? "Select a unit..." : "Select a property first..."
+            }
+            searchPlaceholder="Filter units by unit number..."
+            isLoading={unitsQuery.isLoading}
+            emptyMessage="No units found for this property"
+            error={fieldErrors.unitId}
+          />
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
@@ -279,38 +273,37 @@ export function CreateTicketPage() {
             </select>
           </div>
 
-          <div>
-            <label
-              htmlFor="requiredSkillId"
-              className="block text-sm font-medium text-slate-800"
-            >
-              Required Skill (Optional)
-            </label>
-            {skills.length > 0 ? (
-              <select
-                id="requiredSkillId"
-                value={requiredSkillId}
-                onChange={(e) => setRequiredSkillId(e.target.value)}
-                className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none"
+          {canSelectSkill ? (
+            <SearchableSelect
+              id="requiredSkillId"
+              label="Required Skill (Optional)"
+              value={requiredSkillId}
+              onChange={setRequiredSkillId}
+              options={skillOptions}
+              allowClear
+              placeholder="None specified"
+              searchPlaceholder="Search trade skills..."
+              isLoading={skillsQuery.isLoading}
+              emptyMessage="No skills configured in organisation"
+            />
+          ) : (
+            <div>
+              <label
+                htmlFor="requiredSkillId"
+                className="block text-sm font-medium text-slate-800"
               >
-                <option value="">None specified</option>
-                {skills.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            ) : (
+                Required Skill (Optional)
+              </label>
               <input
                 id="requiredSkillId"
                 type="text"
-                value={requiredSkillId}
-                onChange={(e) => setRequiredSkillId(e.target.value)}
-                placeholder="Optional skill ID"
-                className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900 focus:border-sky-600 focus:outline-none"
+                disabled
+                value=""
+                placeholder="Assigned automatically during staff triage"
+                className="mt-1.5 block w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500"
               />
-            )}
-          </div>
+            </div>
+          )}
         </div>
 
         <div>

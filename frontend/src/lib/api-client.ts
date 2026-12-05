@@ -27,7 +27,11 @@ function buildUrl(path: string): string {
   return `${getApiBaseUrl()}${normalized}`;
 }
 
-function parseApiError(status: number, body: unknown, headerRequestId?: string | null): ApiClientError {
+function parseApiError(
+  status: number,
+  body: unknown,
+  headerRequestId?: string | null
+): ApiClientError {
   if (typeof body === "object" && body !== null) {
     const rec = body as {
       message?: unknown;
@@ -67,21 +71,40 @@ function parseApiError(status: number, body: unknown, headerRequestId?: string |
 
 let inFlightRefresh: Promise<AuthSession | null> | null = null;
 
+async function withCrossTabRefreshLock<T>(work: () => Promise<T>): Promise<T> {
+  if (
+    typeof navigator !== "undefined" &&
+    navigator.locks &&
+    typeof navigator.locks.request === "function"
+  ) {
+    return navigator.locks.request("deskops-auth-refresh-lock", work);
+  }
+  return work();
+}
+
 /**
- * Single-flight refresh rotation prevents concurrent 401 retries from reusing
- * the same refresh token and triggering backend reuse-detection family revocation.
+ * Single-flight + cross-tab lock refresh rotation prevents concurrent tabs or
+ * parallel 401 retries from replaying a stale refresh token and triggering
+ * backend refresh-token family revocation.
  */
-export async function refreshSessionSingleFlight(): Promise<AuthSession | null> {
+export async function refreshSessionSingleFlight(
+  staleAccessToken?: string
+): Promise<AuthSession | null> {
   if (inFlightRefresh) {
     return inFlightRefresh;
   }
 
-  const current = getStoredSession();
-  if (!current?.refreshToken) {
-    return null;
-  }
+  inFlightRefresh = withCrossTabRefreshLock(async () => {
+    const latest = getStoredSession();
+    if (!latest?.refreshToken) {
+      return null;
+    }
 
-  inFlightRefresh = (async () => {
+    // Another tab already rotated tokens while this caller awaited the lock
+    if (staleAccessToken && latest.accessToken !== staleAccessToken) {
+      return latest;
+    }
+
     try {
       const response = await fetch(buildUrl("/api/v1/auth/refresh"), {
         method: "POST",
@@ -89,8 +112,8 @@ export async function refreshSessionSingleFlight(): Promise<AuthSession | null> 
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          refreshToken: current.refreshToken,
-          organisationId: current.user.organisationId,
+          refreshToken: latest.refreshToken,
+          organisationId: latest.user.organisationId,
         }),
       });
 
@@ -109,10 +132,10 @@ export async function refreshSessionSingleFlight(): Promise<AuthSession | null> 
       return nextSession;
     } catch {
       return null;
-    } finally {
-      inFlightRefresh = null;
     }
-  })();
+  }).finally(() => {
+    inFlightRefresh = null;
+  });
 
   return inFlightRefresh;
 }
@@ -159,7 +182,7 @@ export async function apiRequest<T>(
   let response = await executeFetch(session?.accessToken);
 
   if (response.status === 401 && !options.skipAuth && session?.refreshToken) {
-    const refreshed = await refreshSessionSingleFlight();
+    const refreshed = await refreshSessionSingleFlight(session.accessToken);
     if (refreshed?.accessToken) {
       response = await executeFetch(refreshed.accessToken);
     }

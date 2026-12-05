@@ -8,7 +8,7 @@ import { LoginPage } from "./LoginPage";
 describe("LoginPage", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    window.sessionStorage.clear();
+    window.localStorage.clear();
   });
 
   function renderLogin() {

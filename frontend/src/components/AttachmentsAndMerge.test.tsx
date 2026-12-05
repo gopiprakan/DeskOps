@@ -10,7 +10,7 @@ import { MergeTicketSection } from "./MergeTicketSection";
 describe("AttachmentsSection and MergeTicketSection", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    window.sessionStorage.clear();
+    window.localStorage.clear();
     setStoredSession({
       accessToken: "jwt-1",
       refreshToken: "rt-1",

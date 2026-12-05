@@ -4,13 +4,13 @@ import {
   apiRequest,
   resetRefreshFlightForTests,
 } from "./api-client";
-import { getStoredSession, setStoredSession } from "./auth-storage";
+import { getStoredSession, setStoredSession, subscribeAuthSession } from "./auth-storage";
 
 describe("apiRequest and single-flight refresh rotation", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     resetRefreshFlightForTests();
-    window.sessionStorage.clear();
+    window.localStorage.clear();
   });
 
   it("rotates refresh tokens once across concurrent 401 requests and retries safely", async () => {
@@ -125,5 +125,43 @@ describe("apiRequest and single-flight refresh rotation", () => {
     } satisfies Partial<ApiClientError>);
 
     expect(getStoredSession()).toBeNull();
+  });
+
+  it("reuses fresh tokens already rotated by another tab instead of replaying stale refresh token", async () => {
+    const { refreshSessionSingleFlight } = await import("./api-client");
+
+    setStoredSession({
+      accessToken: "fresh-from-tab-1",
+      refreshToken: "rt-tab-1",
+      user: {
+        id: "u-1",
+        name: "Admin",
+        email: "admin@example.com",
+        role: "ADMIN",
+        organisationId: "org-1",
+      },
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const result = await refreshSessionSingleFlight("expired-before-tab-1");
+
+    expect(result?.accessToken).toBe("fresh-from-tab-1");
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("notifies subscribers on cross-tab storage removal (logout sync)", () => {
+    const events: Array<unknown> = [];
+    const unsubscribe = subscribeAuthSession((s) => events.push(s));
+
+    window.localStorage.removeItem("deskops.auth.session");
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: "deskops.auth.session",
+        newValue: null,
+      })
+    );
+
+    expect(events).toContain(null);
+    unsubscribe();
   });
 });

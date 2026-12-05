@@ -18,12 +18,13 @@ import {
   getPermittedStatusTransitions,
 } from "../lib/permissions";
 import {
+  TechnicianLookupItem,
   TicketDetailResponse,
   TicketHistoryResponse,
   TicketStatus,
-  TicketsListResponse,
 } from "../types/api";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { SearchableSelect } from "../components/SearchableSelect";
 import { PriorityBadge, RoleBadge, StatusBadge } from "../components/StatusBadge";
 import { CommentsSection } from "../components/CommentsSection";
 import { WatchersSection } from "../components/WatchersSection";
@@ -60,25 +61,27 @@ export function TicketDetailPage() {
     enabled: Boolean(id),
   });
 
-  // Discover real technicians already assigned in org tickets for quick selection
-  const orgTicketsQuery = useQuery({
-    queryKey: ["tickets", "tech-discovery", user?.organisationId],
-    queryFn: () => apiRequest<TicketsListResponse>("/api/v1/tickets?limit=50"),
-    enabled: Boolean(user && canAssignTicket(user.role)),
+  const eligibleTechniciansQuery = useQuery({
+    queryKey: ["lookup-eligible-technicians", user?.organisationId, id],
+    queryFn: () =>
+      apiRequest<{ count: number; technicians: TechnicianLookupItem[] }>(
+        `/api/v1/technicians?eligibleForTicketId=${encodeURIComponent(id!)}`
+      ),
+    enabled: Boolean(user && id && canAssignTicket(user.role)),
   });
 
-  const knownTechnicians = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const t of orgTicketsQuery.data?.tickets ?? []) {
-      if (t.assignedTo) {
-        map.set(t.assignedTo.id, t.assignedTo.name);
-      }
-    }
-    return Array.from(map.entries()).map(([techId, name]) => ({
-      id: techId,
-      name,
-    }));
-  }, [orgTicketsQuery.data]);
+  const eligibleTechnicianOptions = useMemo(
+    () =>
+      (eligibleTechniciansQuery.data?.technicians ?? []).map((tech) => {
+        const skillNames = tech.skills.map((s) => s.skill.name).join(", ");
+        return {
+          value: tech.userId,
+          label: tech.user.name,
+          hint: skillNames ? `${tech.user.email} · ${skillNames}` : tech.user.email,
+        };
+      }),
+    [eligibleTechniciansQuery.data]
+  );
 
   const statusMutation = useMutation({
     mutationFn: (payload: { status: TicketStatus; note?: string }) =>
@@ -297,39 +300,38 @@ export function TicketDetailPage() {
               aria-labelledby="assign-heading"
               className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-3"
             >
-              <div className="flex items-center gap-2">
-                <UserCheck className="h-4 w-4 text-slate-600" aria-hidden="true" />
-                <h2 id="assign-heading" className="text-sm font-semibold text-slate-900">
-                  Assign Technician
-                </h2>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <UserCheck className="h-4 w-4 text-slate-600" aria-hidden="true" />
+                  <h2 id="assign-heading" className="text-sm font-semibold text-slate-900">
+                    Assign Eligible Technician
+                  </h2>
+                </div>
+                <span className="text-xs text-slate-500">
+                  Filtered by availability, property coverage &amp; skill
+                </span>
               </div>
 
               {assignMutation.error ? <ErrorBanner error={assignMutation.error} /> : null}
+              {eligibleTechniciansQuery.error ? (
+                <ErrorBanner error={eligibleTechniciansQuery.error} />
+              ) : null}
 
-              {knownTechnicians.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {knownTechnicians.map((tech) => (
-                    <button
-                      key={tech.id}
-                      type="button"
-                      onClick={() => setTechnicianId(tech.id)}
-                      className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100"
-                    >
-                      {tech.name} ({tech.id.slice(0, 8)}…)
-                    </button>
-                  ))}
+              <form onSubmit={handleAssignSubmit} className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                <div className="min-w-[260px] flex-1">
+                  <SearchableSelect
+                    id="assign-technician-select"
+                    label="Eligible Technician"
+                    value={technicianId}
+                    onChange={setTechnicianId}
+                    options={eligibleTechnicianOptions}
+                    allowClear
+                    placeholder="Select an eligible technician..."
+                    searchPlaceholder="Search eligible technicians..."
+                    isLoading={eligibleTechniciansQuery.isLoading}
+                    emptyMessage="No available technicians match this ticket's property and skill"
+                  />
                 </div>
-              )}
-
-              <form onSubmit={handleAssignSubmit} className="flex flex-wrap gap-2.5">
-                <input
-                  type="text"
-                  value={technicianId}
-                  onChange={(e) => setTechnicianId(e.target.value)}
-                  placeholder="Enter Technician User ID"
-                  aria-label="Technician User ID"
-                  className="min-w-[240px] flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900 focus:border-sky-600 focus:outline-none"
-                />
                 <button
                   type="submit"
                   disabled={assignMutation.isPending || !technicianId.trim()}

@@ -246,3 +246,57 @@ export interface AuditLogsResponse {
   nextCursor: string | null;
   pagination: PaginationMeta;
 }
+
+export interface PropertyOption {
+  id: string;
+  name: string;
+  address: string;
+}
+
+export interface UnitOption {
+  id: string;
+  propertyId: string;
+  unitNumber: string;
+  property: {
+    id: string;
+    name: string;
+  };
+}
+
+export interface TechnicianLookupItem {
+  id: string;
+  userId: string;
+  availability: boolean;
+  eligible: boolean;
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    role: UserRole;
+  };
+  skills: Array<{
+    id: string;
+    skillId: string;
+    skill: { id: string; name: string };
+  }>;
+  propertyCoverages: Array<{
+    id: string;
+    propertyId: string;
+    property: { id: string; name: string; address: string };
+  }>;
+}
+
+export interface TicketMetrics {
+  total: number;
+  open: number;
+  resolved: number;
+  closed: number;
+  highUrgentOpen: number;
+  tempControlledOpen: number;
+  byStatus: Record<TicketStatus, number>;
+}
+
+export interface TicketMetricsResponse {
+  message: string;
+  metrics: TicketMetrics;
+}
