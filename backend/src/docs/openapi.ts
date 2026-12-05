@@ -20,6 +20,7 @@ export const openApiSpec = {
     { name: "Watchers", description: "Ticket subscriptions" },
     { name: "Attachments", description: "Private S3 presigned uploads and thumbnail queueing" },
     { name: "Technicians", description: "Organisation skills and property coverage" },
+    { name: "Lookups", description: "Tenant-scoped properties, units, and eligible technicians" },
     { name: "Email", description: "FR-1.05 inbound email webhook and admin mock endpoint" },
     { name: "Admin", description: "Admin failed-job queue replay and audit logs" },
   ],
@@ -592,6 +593,54 @@ export const openApiSpec = {
           { in: "query", name: "action", schema: { type: "string" } },
         ],
         responses: { "200": { description: "Paginated tenant audit log entries" } },
+      },
+    },
+    "/api/v1/tickets/metrics": {
+      get: {
+        tags: ["Tickets"],
+        security: [{ bearerAuth: [] }],
+        summary: "Retrieve database-aggregated ticket metrics scoped to caller tenant and role",
+        responses: { "200": { description: "Aggregated status and priority metrics" } },
+      },
+    },
+    "/api/v1/properties": {
+      get: {
+        tags: ["Lookups"],
+        security: [{ bearerAuth: [] }],
+        summary: "Search tenant-scoped properties",
+        parameters: [{ in: "query", name: "search", schema: { type: "string" } }],
+        responses: { "200": { description: "Properties list" } },
+      },
+    },
+    "/api/v1/units": {
+      get: {
+        tags: ["Lookups"],
+        security: [{ bearerAuth: [] }],
+        summary: "Search tenant-scoped units optionally filtered by propertyId",
+        parameters: [
+          { in: "query", name: "propertyId", schema: { type: "string" } },
+          { in: "query", name: "search", schema: { type: "string" } },
+        ],
+        responses: { "200": { description: "Units list" }, "404": { description: "Property not found in organisation" } },
+      },
+    },
+    "/api/v1/technicians": {
+      get: {
+        tags: ["Lookups"],
+        security: [{ bearerAuth: [] }],
+        summary: "List tenant technicians with optional eligibility filtering (ADMIN/MANAGER only)",
+        parameters: [
+          { in: "query", name: "propertyId", schema: { type: "string" } },
+          { in: "query", name: "requiredSkillId", schema: { type: "string" } },
+          { in: "query", name: "eligibleForTicketId", schema: { type: "string" } },
+          { in: "query", name: "availableOnly", schema: { type: "string", enum: ["true", "false"] } },
+          { in: "query", name: "search", schema: { type: "string" } },
+        ],
+        responses: {
+          "200": { description: "Technicians list with skills, coverage, and eligibility flag" },
+          "403": { description: "Forbidden for TECHNICIAN/RESIDENT" },
+          "404": { description: "Ticket/property/skill not found in organisation" },
+        },
       },
     },
   },

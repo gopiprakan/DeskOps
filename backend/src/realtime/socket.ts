@@ -26,7 +26,13 @@ export function getTicketInternalRoom(organisationId: string, ticketId: string):
 function getAllowedCorsOrigins(): string[] {
   return process.env.CORS_ORIGIN
     ? process.env.CORS_ORIGIN.split(",").map((origin) => origin.trim())
-    : ["http://localhost:3000", "http://localhost:5173"];
+    : [
+        "http://localhost:3000",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
+      ];
 }
 
 function extractSocketToken(socket: Socket): string | null {

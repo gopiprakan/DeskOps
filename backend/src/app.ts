@@ -5,6 +5,7 @@ import ticketRoutes from "./routes/ticket.routes";
 import commentRoutes from "./routes/comment.routes";
 import watcherRoutes from "./routes/watcher.routes";
 import technicianRoutes from "./routes/technician.routes";
+import lookupRoutes from "./routes/lookup.routes";
 import emailRoutes from "./routes/email.routes";
 import adminRoutes from "./routes/admin.routes";
 import express, { Express } from "express";
@@ -21,7 +22,13 @@ const app: Express = express();
 
 const allowedOrigins: string[] = process.env.CORS_ORIGIN
   ? process.env.CORS_ORIGIN.split(",").map((origin) => origin.trim())
-  : ["http://localhost:3000", "http://localhost:5173"];
+  : [
+      "http://localhost:3000",
+      "http://localhost:5173",
+      "http://127.0.0.1:5173",
+      "http://localhost:4173",
+      "http://127.0.0.1:4173",
+    ];
 
 const corsOptions: CorsOptions = {
   origin: (origin, callback) => {
@@ -67,6 +74,7 @@ app.use("/api/v1", ticketRoutes);
 app.use("/api/v1", mergeRoutes);
 app.use("/api/v1", attachmentRoutes);
 app.use("/api/v1", technicianRoutes);
+app.use("/api/v1", lookupRoutes);
 app.use("/api/v1", commentRoutes);
 app.use("/api/v1", watcherRoutes);
 app.use("/api/v1", emailRoutes);

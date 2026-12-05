@@ -373,6 +373,105 @@ router.get(
 );
 
 router.get(
+  "/tickets/metrics",
+  authenticate,
+  requireRole(
+    UserRole.ADMIN,
+    UserRole.MANAGER,
+    UserRole.TECHNICIAN,
+    UserRole.RESIDENT
+  ),
+  async (_req: Request, res: Response) => {
+    try {
+      const auth = res.locals.auth as AuthUser;
+
+      const roleFilter: Prisma.TicketWhereInput =
+        auth.role === UserRole.RESIDENT
+          ? { createdById: auth.userId }
+          : auth.role === UserRole.TECHNICIAN
+          ? { assignedToId: auth.userId }
+          : {};
+
+      const baseWhere: Prisma.TicketWhereInput = {
+        organisationId: auth.organisationId,
+        ...roleFilter,
+      };
+
+      const openStatuses: TicketStatus[] = [
+        TicketStatus.NEW,
+        TicketStatus.TRIAGED,
+        TicketStatus.ASSIGNED,
+        TicketStatus.IN_PROGRESS,
+        TicketStatus.ON_HOLD,
+      ];
+
+      const [groupedStatuses, highUrgentOpen, tempControlledOpen] =
+        await Promise.all([
+          prisma.ticket.groupBy({
+            by: ["status"],
+            where: baseWhere,
+            _count: { _all: true },
+          }),
+          prisma.ticket.count({
+            where: {
+              ...baseWhere,
+              status: { in: openStatuses },
+              priority: { in: [TicketPriority.HIGH, TicketPriority.URGENT] },
+            },
+          }),
+          prisma.ticket.count({
+            where: {
+              ...baseWhere,
+              status: { in: openStatuses },
+              isTemperatureControlled: true,
+            },
+          }),
+        ]);
+
+      const byStatus: Record<TicketStatus, number> = {
+        NEW: 0,
+        TRIAGED: 0,
+        ASSIGNED: 0,
+        IN_PROGRESS: 0,
+        ON_HOLD: 0,
+        RESOLVED: 0,
+        CLOSED: 0,
+      };
+
+      let total = 0;
+      for (const row of groupedStatuses) {
+        const count = row._count._all;
+        byStatus[row.status] = count;
+        total += count;
+      }
+
+      const openCount =
+        byStatus.NEW +
+        byStatus.TRIAGED +
+        byStatus.ASSIGNED +
+        byStatus.IN_PROGRESS +
+        byStatus.ON_HOLD;
+
+      res.status(200).json({
+        message: "Ticket metrics retrieved successfully",
+        metrics: {
+          total,
+          open: openCount,
+          resolved: byStatus.RESOLVED,
+          closed: byStatus.CLOSED,
+          highUrgentOpen,
+          tempControlledOpen,
+          byStatus,
+        },
+      });
+    } catch (error) {
+      console.error("Ticket metrics error:", error);
+      res.status(500).json({ message: "Failed to retrieve ticket metrics" });
+    }
+  }
+);
+
+router.get(
   "/tickets/:id",
   authenticate,
   requireRole(
