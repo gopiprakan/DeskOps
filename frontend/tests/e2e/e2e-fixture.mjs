@@ -91,7 +91,9 @@ export async function createE2EOrgFixture() {
   return {
     organisationId: org.organisationId,
     propertyId: property.id,
+    propertyName: property.name,
     unitId: unit.id,
+    unitNumber: unit.unitNumber,
     skillId: skill.id,
     password,
     admin: { id: admin.id, email: admin.email, name: admin.name },

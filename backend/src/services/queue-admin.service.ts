@@ -147,6 +147,20 @@ export async function replayTenantFailedJob(params: {
         },
         data: { state: "QUEUED" },
       });
+
+      const primaryQueue = openManagedQueue("attachments");
+      try {
+        const existingPrimaryJob = await primaryQueue.getJob(attachmentId);
+        if (existingPrimaryJob) {
+          const primaryState = String(await existingPrimaryJob.getState());
+          if (primaryState === "failed" || primaryState === "completed") {
+            await existingPrimaryJob.remove();
+          }
+        }
+      } finally {
+        await primaryQueue.close();
+      }
+
       await enqueueAttachment(attachmentId, params.organisationId);
     }
 

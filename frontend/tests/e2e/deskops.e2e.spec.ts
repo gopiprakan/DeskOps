@@ -25,16 +25,38 @@ async function signInViaUi(
   ).toBeVisible();
 }
 
+const PNG_1X1_BYTES = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64"
+);
+
+async function selectSearchableOption(
+  page: Page,
+  triggerSelector: string,
+  optionText: string
+) {
+  await page.locator(triggerSelector).click();
+  await page
+    .getByRole("option")
+    .filter({ hasText: optionText })
+    .first()
+    .locator("button")
+    .click();
+}
+
 test.describe("DeskOps Phase 1 End-to-End Journeys", () => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   let fixture: Awaited<ReturnType<typeof createE2EOrgFixture>>;
+  let foreignFixture: Awaited<ReturnType<typeof createE2EOrgFixture>>;
 
   test.beforeAll(async () => {
     fixture = await createE2EOrgFixture();
+    foreignFixture = await createE2EOrgFixture();
   });
 
   test.afterAll(async () => {
     await cleanupE2EOrgFixture(fixture?.organisationId);
+    await cleanupE2EOrgFixture(foreignFixture?.organisationId);
     await disconnectE2EPrisma();
   });
 
@@ -80,11 +102,19 @@ test.describe("DeskOps Phase 1 End-to-End Journeys", () => {
       await expect(
         residentPage.getByRole("heading", { name: "Access Restricted" })
       ).toBeVisible();
+      await residentPage.goto("/technicians");
+      await expect(
+        residentPage.getByRole("heading", { name: "Access Restricted" })
+      ).toBeVisible();
 
-      // 3. Resident creates a maintenance ticket via UI
+      // 3. Resident creates a maintenance ticket via searchable Property -> Unit dropdowns
       await residentPage.goto("/tickets/new");
-      await residentPage.getByLabel("Property ID *").fill(fixture.propertyId);
-      await residentPage.getByLabel("Unit ID *").fill(fixture.unitId);
+      await selectSearchableOption(residentPage, "#propertyId", fixture.propertyName);
+      await selectSearchableOption(
+        residentPage,
+        "#unitId",
+        `Unit ${fixture.unitNumber}`
+      );
       await residentPage.getByLabel("Priority").selectOption("HIGH");
       await residentPage
         .getByLabel("Summary Title *")
@@ -152,16 +182,71 @@ test.describe("DeskOps Phase 1 End-to-End Journeys", () => {
         residentPage.getByText("Live updates active")
       ).toBeVisible();
 
-      // 4. Manager triages and assigns Technician
+      // 4. Manager triages and assigns Eligible Technician via searchable dropdown
       await managerPage.getByRole("button", { name: /move to triaged/i }).click();
       await expect(
-        managerPage.getByRole("heading", { name: "Assign Technician" })
+        managerPage.getByRole("heading", { name: "Assign Eligible Technician" })
       ).toBeVisible();
-      await managerPage
-        .getByLabel("Technician User ID")
-        .fill(fixture.technician.id);
+      await selectSearchableOption(
+        managerPage,
+        "#assign-technician-select",
+        fixture.technician.name
+      );
       await managerPage.getByRole("button", { name: /^assign$/i }).click();
       await expect(managerPage.getByText("ASSIGNED").first()).toBeVisible();
+
+      // Browser attachment upload -> READY thumbnail -> Download (when live S3/worker is active)
+      if (process.env.E2E_LIVE_ATTACHMENTS === "true") {
+        await residentPage.locator('input[type="file"]').setInputFiles({
+          name: "e2e-seal-photo.png",
+          mimeType: "image/png",
+          buffer: PNG_1X1_BYTES,
+        });
+        await expect(
+          residentPage.getByText("e2e-seal-photo.png")
+        ).toBeVisible({ timeout: 20_000 });
+        await expect(
+          residentPage.locator('img[alt="Thumbnail for e2e-seal-photo.png"]')
+        ).toBeVisible({ timeout: 30_000 });
+        const downloadHref = await residentPage
+          .getByRole("link", { name: /download/i })
+          .first()
+          .getAttribute("href");
+        expect(downloadHref).toBeTruthy();
+        const dlResponse = await residentPage.request.get(downloadHref!);
+        expect(dlResponse.status()).toBe(200);
+        expect(Buffer.from(await dlResponse.body())).toEqual(PNG_1X1_BYTES);
+      }
+
+      // Cross-tenant isolation check: Foreign Org B Admin sees 0 Org A tickets & gets 404 on direct URL
+      const foreignCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const foreignPage = await foreignCtx.newPage();
+      try {
+        await signInViaUi(foreignPage, {
+          organisationId: foreignFixture.organisationId,
+          email: foreignFixture.admin.email,
+          password: foreignFixture.password,
+        });
+        await foreignPage.goto("/tickets");
+        await expect(foreignPage.getByText("E2E Chiller Seal Leak")).toHaveCount(0);
+
+        await foreignPage.goto(`/tickets/${primaryTicketId}`);
+        await expect(
+          foreignPage.getByText(/Ticket not found/i)
+        ).toBeVisible();
+        await expect(
+          foreignPage.getByRole("heading", { name: "E2E Chiller Seal Leak" })
+        ).toHaveCount(0);
+      } finally {
+        await foreignCtx.close();
+      }
+
+      // Manager role restriction check: Manager cannot access Admin-only audit logs
+      await managerPage.goto("/admin/audit-logs");
+      await expect(
+        managerPage.getByRole("heading", { name: "Access Restricted" })
+      ).toBeVisible();
+      await managerPage.goto(`/tickets/${primaryTicketId}`);
 
       // Real-time visibility test: Manager posts INTERNAL and PUBLIC comments
       await managerPage
@@ -200,6 +285,16 @@ test.describe("DeskOps Phase 1 End-to-End Journeys", () => {
         name: "Primary navigation",
       });
       await expect(techNav.getByRole("link", { name: "New Ticket" })).toHaveCount(0);
+
+      // Technician role restriction: cannot open /tickets/new or /admin/queues
+      await techPage.goto("/tickets/new");
+      await expect(
+        techPage.getByRole("heading", { name: "Access Restricted" })
+      ).toBeVisible();
+      await techPage.goto("/admin/queues");
+      await expect(
+        techPage.getByRole("heading", { name: "Access Restricted" })
+      ).toBeVisible();
 
       await techPage.goto("/technicians");
       await expect(
@@ -246,8 +341,12 @@ test.describe("DeskOps Phase 1 End-to-End Journeys", () => {
 
       // 7. Create a duplicate ticket as Resident, then merge via CR-1 as Manager before closing
       await residentPage.goto("/tickets/new");
-      await residentPage.getByLabel("Property ID *").fill(fixture.propertyId);
-      await residentPage.getByLabel("Unit ID *").fill(fixture.unitId);
+      await selectSearchableOption(residentPage, "#propertyId", fixture.propertyName);
+      await selectSearchableOption(
+        residentPage,
+        "#unitId",
+        `Unit ${fixture.unitNumber}`
+      );
       await residentPage
         .getByLabel("Summary Title *")
         .fill("E2E Duplicate Chiller Report");

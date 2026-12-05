@@ -169,19 +169,27 @@ describe("Queue Admin Service (NFR-06)", () => {
     });
     expect(retry).toHaveBeenCalledWith("failed");
 
-    // DLQ replay re-enqueues on primary queue and removes DLQ job
+    // DLQ replay clears stale failed primary job, re-enqueues on primary queue, and removes DLQ job
     const remove = vi.fn().mockResolvedValue(undefined);
-    queueMocks.getJob.mockResolvedValueOnce({
-      id: "dlq-1",
-      data: { id: "att-a", organisationId: "org-a" },
-      remove,
-    });
+    const removeStalePrimary = vi.fn().mockResolvedValue(undefined);
+    queueMocks.getJob
+      .mockResolvedValueOnce({
+        id: "dlq-1",
+        data: { id: "att-a", organisationId: "org-a" },
+        remove,
+      })
+      .mockResolvedValueOnce({
+        id: "att-a",
+        getState: vi.fn().mockResolvedValue("failed"),
+        remove: removeStalePrimary,
+      });
     const dlqReplayed = await replayTenantFailedJob({
       organisationId: "org-a",
       queueName: "attachments-dlq",
       jobId: "dlq-1",
     });
     expect(dlqReplayed.status).toBe("REPLAYED");
+    expect(removeStalePrimary).toHaveBeenCalledTimes(1);
     expect(queueMocks.enqueueAttachment).toHaveBeenCalledWith("att-a", "org-a");
     expect(remove).toHaveBeenCalledTimes(1);
   });
