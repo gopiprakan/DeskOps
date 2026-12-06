@@ -498,7 +498,19 @@ export const openApiSpec = {
           required: true,
           content: { "application/json": { schema: { type: "object", required: ["skillId"], properties: { skillId: { type: "string" } } } } },
         },
-        responses: { "201": { description: "Skill added to technician" } },
+        responses: { "201": { description: "Skill added to technician" }, "403": { description: "Forbidden" }, "404": { description: "Technician or skill not found" } },
+      },
+    },
+    "/api/v1/technicians/{userId}/skills/{skillId}": {
+      delete: {
+        tags: ["Technicians"],
+        security: [{ bearerAuth: [] }],
+        summary: "Remove skill from technician (ADMIN/MANAGER only)",
+        parameters: [
+          { in: "path", name: "userId", required: true, schema: { type: "string" } },
+          { in: "path", name: "skillId", required: true, schema: { type: "string" } },
+        ],
+        responses: { "200": { description: "Skill removed" }, "403": { description: "Forbidden" }, "404": { description: "Technician skill assignment not found" } },
       },
     },
     "/api/v1/technicians/{userId}/coverage": {
@@ -514,7 +526,19 @@ export const openApiSpec = {
           required: true,
           content: { "application/json": { schema: { type: "object", required: ["propertyId"], properties: { propertyId: { type: "string" } } } } },
         },
-        responses: { "201": { description: "Coverage added" } },
+        responses: { "201": { description: "Coverage added" }, "403": { description: "Forbidden" }, "404": { description: "Technician or property not found" } },
+      },
+    },
+    "/api/v1/technicians/{userId}/coverage/{propertyId}": {
+      delete: {
+        tags: ["Technicians"],
+        security: [{ bearerAuth: [] }],
+        summary: "Remove property coverage from technician (ADMIN/MANAGER only)",
+        parameters: [
+          { in: "path", name: "userId", required: true, schema: { type: "string" } },
+          { in: "path", name: "propertyId", required: true, schema: { type: "string" } },
+        ],
+        responses: { "200": { description: "Coverage removed" }, "403": { description: "Forbidden" }, "404": { description: "Technician coverage assignment not found" } },
       },
     },
     "/api/v1/email/inbound": {

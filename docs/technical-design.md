@@ -198,7 +198,7 @@ Access will be enforced by backend authorization checks, not only by hiding fron
 
 ## 11. Non-Functional Requirements
 
-- **NFR-01 Tenancy:** Every table has `organisationId`; tenant queries are middleware-scoped. Cross-tenant access must return 404.
+- **NFR-01 Tenancy:** Every table has `organisationId`; composite foreign keys enforce relational integrity, `authenticate` binds active `organisationId` in `AsyncLocalStorage` (`tenant-context.ts`), and the Prisma client extension (`prisma.ts`) enforces query scoping automatically across tenant models. Cross-tenant access returns 404.
 - **NFR-02 Access control:** Maintain a role-permission matrix and test permitted and denied access.
 - **NFR-03 Data integrity:** Use transactions, constraints or locking where needed. Test 20 parallel requests at the critical write.
 - **NFR-04 API standard:** Use `/api/v1`, Zod, consistent errors, cursor pagination and idempotency keys.

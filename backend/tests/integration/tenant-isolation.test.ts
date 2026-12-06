@@ -4,6 +4,10 @@ import { TicketStatus } from "@prisma/client";
 import app from "../../src/app";
 import { prisma } from "../../src/config/prisma";
 import {
+  runWithTenantContext,
+  TenantScopeError,
+} from "../../src/config/tenant-context";
+import {
   assertIntegrationEnv,
   cleanTestDatabase,
   createSeededTicket,
@@ -449,6 +453,56 @@ describe("AC-1.1 PostgreSQL Multi-Tenant Isolation & RBAC Integration", () => {
       userId: orgA.admin.id,
       organisationId: orgA.organisationId,
       role: "ADMIN",
+    });
+  });
+
+  it("enforces middleware-level Prisma query scoping inside async tenant context even without explicit where.organisationId", async () => {
+    const orgATicket = await createSeededTicket({
+      organisationId: orgA.organisationId,
+      propertyId: orgA.propertyId,
+      unitId: orgA.unitId,
+      createdById: orgA.resident1.id,
+      title: "Scoped Org A Ticket",
+    });
+    const orgBTicket = await createSeededTicket({
+      organisationId: orgB.organisationId,
+      propertyId: orgB.propertyId,
+      unitId: orgB.unitId,
+      createdById: orgB.resident1.id,
+      title: "Scoped Org B Ticket",
+    });
+
+    await runWithTenantContext(orgA.organisationId, async () => {
+      const visible = await prisma.ticket.findMany();
+      expect(visible.length).toBe(5);
+      expect(
+        visible.every((t) => t.organisationId === orgA.organisationId)
+      ).toBe(true);
+      expect(visible.map((t) => t.id)).toContain(orgATicket.id);
+      expect(visible.map((t) => t.id)).not.toContain(orgBTicket.id);
+
+      const leakedLookup = await prisma.ticket.findFirst({
+        where: { id: orgBTicket.id },
+      });
+      expect(leakedLookup).toBeNull();
+
+      const uniqueCrossTenant = await prisma.ticket.findUnique({
+        where: { id: orgBTicket.id },
+      });
+      expect(uniqueCrossTenant).toBeNull();
+
+      await expect(
+        prisma.ticket.create({
+          data: {
+            organisationId: orgB.organisationId,
+            propertyId: orgB.propertyId,
+            unitId: orgB.unitId,
+            createdById: orgB.resident1.id,
+            title: "Disallowed cross-org write",
+            description: "Should be blocked by tenant middleware",
+          },
+        })
+      ).rejects.toThrow(TenantScopeError);
     });
   });
 });

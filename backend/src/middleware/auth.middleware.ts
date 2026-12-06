@@ -2,6 +2,7 @@
 import { RequestHandler } from "express";
 import * as jwt from "jsonwebtoken";
 import { UserRole } from "@prisma/client";
+import { runWithTenantContext } from "../config/tenant-context";
 
 export interface AuthUser {
     userId: string;
@@ -53,7 +54,7 @@ export const authenticate: RequestHandler = (req, res, next) => {
             role: decoded.role,
         } satisfies AuthUser;
 
-        next();
+        runWithTenantContext(decoded.organisationId, () => next());
     } catch {
         res.status(401).json({
             message: "Invalid or expired authentication token",

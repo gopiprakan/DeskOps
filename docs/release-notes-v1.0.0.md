@@ -41,12 +41,12 @@ Detailed analysis in [cr-1-impact-estimate.md](cr-1-impact-estimate.md) & [cr-1-
 
 The [December 6 Lighthouse report](lighthouse-phase1.md) records desktop scores and timing metrics from the built preview. All four routes achieved 100 performance. Ticket-list accessibility was 96 and the other three pages scored 100.
 
-### Verified Backend & Release Verification Results (`0f8fe6c`)
+### Verified Backend & Release Verification Results (`integration/phase1-release-verification`)
 
-The [submission checklist](submission-checklist.md) records the verified December 6 release candidate results across all 11 Prisma migrations (`database: up`):
+The [submission checklist](submission-checklist.md) records the verified December 6 release candidate results across all 11 Prisma migrations (`database: up`), middleware-enforced tenant query scoping (`AsyncLocalStorage` + Prisma `$extends`), and complete OpenAPI paths:
 
-- **Backend Build & Unit Tests + Coverage:** `tsc` passed cleanly; **19/19 test files, 175/175 passed** (**68.60% Statements / 72.44% Lines** overall; **73.95% Statements / 79.24% Lines** across `src/services/**`; **100%** on `temperature-closure.ts`).
-- **Backend PostgreSQL + Live S3 + Redis + Poppler Integration Tests:** **16/16 test files, 49/49 passed, 0 skipped** — including all 5 Frostmere closure cases in `frostmere-closure.test.ts` (`0` °C follow-up closure, ordinary closure, missing follow-up rejection, resident follow-up `403`, and CR-1 controlled duplicate merge guard), tenant isolation, 20-way concurrent assignment, CR-1 rollback, email webhook, Socket.io visibility, PNG/JPEG/PDF live thumbnails, spoofed MIME `422`, worker retries + DLQ replay, worker crash recovery, and `>100`-ticket DB metrics.
+- **Backend Build & Unit Tests + Coverage:** `tsc` passed cleanly; **20/20 test files, 178/178 passed** (**67.87% Statements / 71.58% Lines** overall; **73.95% Statements / 79.24% Lines** across `src/services/**`; **100%** on `temperature-closure.ts`).
+- **Backend PostgreSQL + Live S3 + Redis + Poppler Integration Tests:** **16/16 test files, 50/50 passed, 0 skipped** — including middleware-enforced tenant isolation, all 5 Frostmere closure cases in `frostmere-closure.test.ts` (`0` °C follow-up closure, ordinary closure, missing follow-up rejection, resident follow-up `403`, and CR-1 controlled duplicate merge guard), tenant isolation, 20-way concurrent assignment, CR-1 rollback, email webhook, Socket.io visibility, PNG/JPEG/PDF live thumbnails, spoofed MIME `422`, worker retries + DLQ replay, worker crash recovery, and `>100`-ticket DB metrics.
 - **Live Backend Endpoints Probed (`0f8fe6c`):** `/health`, `/ready`, `/api/v1/health`, `/api/v1/ready`, `/docs/openapi.json`, and `/docs/` all returned HTTP `200`.
 - **Frontend Build, Unit Tests & Playwright E2E (recorded at `7220212` and verified with FR-1.08 follow-up UI check on `0f8fe6c`):** `tsc -b && vite build` passed; 7 test files, **18/18 passed**; Playwright E2E passed end-to-end.
 - **Lighthouse (Built Preview):**

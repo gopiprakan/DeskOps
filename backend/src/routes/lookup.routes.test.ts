@@ -230,5 +230,18 @@ describe("Tenant-scoped lookup APIs and ticket metrics", () => {
         where: { organisationId: "org-1", createdById: "res-7" },
       })
     );
+
+    mocks.ticketCount.mockReset();
+    mocks.ticketCount.mockResolvedValueOnce(1).mockResolvedValueOnce(0);
+
+    await request(app)
+      .get("/api/v1/tickets/metrics")
+      .set("Authorization", bearer(UserRole.TECHNICIAN, "tech-1", "org-1"));
+
+    expect(mocks.ticketGroupBy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: { organisationId: "org-1", assignedToId: "tech-1" },
+      })
+    );
   });
 });
