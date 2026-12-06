@@ -1,3 +1,4 @@
+import { hasRequiredTemperatureCheck, temperatureCheckRequired } from "../services/temperature-closure";
 
 import { Router, Request, Response } from "express";
 import { Prisma, TicketPriority, TicketStatus, UserRole } from "@prisma/client";
@@ -305,18 +306,18 @@ router.get(
         ...(status ? { status } : {}),
         ...(decodedCursor
           ? {
-              AND: [
-                {
-                  OR: [
-                    { createdAt: { lt: decodedCursor.createdAt } },
-                    {
-                      createdAt: decodedCursor.createdAt,
-                      id: { lt: decodedCursor.id },
-                    },
-                  ],
-                },
-              ],
-            }
+            AND: [
+              {
+                OR: [
+                  { createdAt: { lt: decodedCursor.createdAt } },
+                  {
+                    createdAt: decodedCursor.createdAt,
+                    id: { lt: decodedCursor.id },
+                  },
+                ],
+              },
+            ],
+          }
           : {}),
       };
 
@@ -349,9 +350,9 @@ router.get(
       const nextCursor =
         hasMore && lastTicket && lastTicket.createdAt
           ? encodeTicketCursor({
-              createdAt: lastTicket.createdAt,
-              id: lastTicket.id,
-            })
+            createdAt: lastTicket.createdAt,
+            id: lastTicket.id,
+          })
           : null;
 
       res.status(200).json({
@@ -389,8 +390,8 @@ router.get(
         auth.role === UserRole.RESIDENT
           ? { createdById: auth.userId }
           : auth.role === UserRole.TECHNICIAN
-          ? { assignedToId: auth.userId }
-          : {};
+            ? { assignedToId: auth.userId }
+            : {};
 
       const baseWhere: Prisma.TicketWhereInput = {
         organisationId: auth.organisationId,
@@ -955,6 +956,9 @@ router.patch(
             };
           }
         }
+        if (nextStatus === TicketStatus.CLOSED && !(await hasRequiredTemperatureCheck(tx, ticket))) {
+          return { type: "TEMPERATURE_CHECK_REQUIRED" as const };
+        }
 
         const updateData: {
           status: TicketStatus;
@@ -1015,6 +1019,13 @@ router.patch(
         res.status(400).json({ message: "Invalid ticket status transition" });
         return;
       }
+      if (result.type === "TEMPERATURE_CHECK_REQUIRED") {
+        res.status(400).json({
+          message: temperatureCheckRequired,
+        });
+        return;
+      }
+
 
       if (result.type === "REOPEN_INVALID") {
         res.status(400).json({ message: result.message });

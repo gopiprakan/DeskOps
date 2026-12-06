@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*.*.*"]
   pull_request:
     branches: [main]
 
@@ -37,12 +38,15 @@ jobs:
       - name: Validate Docker Compose configuration
         run: docker compose config --quiet
 
-      - name: Check example environment file for common credential patterns
+      - name: Check tracked files for common credential patterns
         shell: bash
         run: |
-          if grep -En '(gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{20,})' .env.example; then
-            echo "Possible secret found in .env.example. Use placeholders only."
+          if git grep -I -l -E '(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|-----BEGIN ([A-Z0-9]+ )?PRIVATE KEY-----)' -- .; then
+            echo "Possible credential detected in the listed files."
             exit 1
+          else
+            result=$?
+            if [ "$result" -ne 1 ]; then exit "$result"; fi
           fi
 
   backend-checks:
@@ -269,14 +273,24 @@ jobs:
           }
           trap cleanup EXIT
 
+          READY=false
           for i in $(seq 1 40); do
             if curl -fsS http://127.0.0.1:4000/ready && curl -fsS http://localhost:4173/login > /dev/null; then
+              READY=true
               break
             fi
             sleep 2
           done
 
-          npx --prefix frontend playwright test
+          if [ "$READY" != "true" ]; then
+            echo "Services failed to become ready within timeout"
+            cat /tmp/backend.log || true
+            cat /tmp/worker.log || true
+            cat /tmp/frontend.log || true
+            exit 1
+          fi
+
+          npm --prefix frontend run test:e2e
 
       - name: Upload Playwright reports and screenshots
         if: always()

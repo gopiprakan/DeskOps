@@ -1,3 +1,4 @@
+import { hasRequiredTemperatureCheck, temperatureCheckRequired } from "../services/temperature-closure";
 import { Router } from "express";
 import { UserRole, TicketStatus, Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -29,6 +30,9 @@ router.post("/tickets/:id/merge", authenticate, requireRole(UserRole.ADMIN, User
       const duplicate = await tx.ticket.findFirstOrThrow({where:{organisationId,id:duplicateTicketId}});
       if (duplicate.status === TicketStatus.CLOSED || duplicate.mergedIntoTicketId) throw new MergeError(409,"Duplicate ticket is already closed or merged");
       if (target.status === TicketStatus.CLOSED || target.mergedIntoTicketId) throw new MergeError(400,"Target ticket is closed or merged");
+      if (!(await hasRequiredTemperatureCheck(tx, duplicate))) {
+        throw new MergeError(400, temperatureCheckRequired);
+      }
       const now = new Date();
       const updated = await tx.ticket.updateMany({where:{organisationId,id:duplicateTicketId,status:duplicate.status,mergedIntoTicketId:null},data:{status:TicketStatus.CLOSED,closedAt:now,mergedIntoTicketId:targetId,mergedAt:now,mergedById:auth.userId}});
       if (updated.count !== 1) throw new MergeError(409,"Ticket changed; retry merge");

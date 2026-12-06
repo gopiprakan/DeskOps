@@ -1,4 +1,5 @@
 
+
 import { Router } from "express";
 import { CommentVisibility } from "@prisma/client";
 import { z } from "zod";
@@ -20,6 +21,7 @@ const createCommentSchema = z.object({
         })
         .nullable()
         .optional(),
+    isFollowUpCheck: z.boolean().optional(),
 });
 
 type TicketAccess = {
@@ -96,6 +98,19 @@ router.post("/tickets/:id/comments", authenticate, idempotencyMiddleware, async 
         const visibility = parsed.data.visibility ?? CommentVisibility.PUBLIC;
         const body = parsed.data.body;
         const temperatureReading = parsed.data.temperatureReading;
+        const isFollowUpCheck = parsed.data.isFollowUpCheck ?? false;
+
+        if (isFollowUpCheck && auth.role === "RESIDENT") {
+            return res.status(403).json({
+                message: "Only staff can submit follow-up temperature checks",
+            });
+        }
+
+        if (isFollowUpCheck && temperatureReading == null) {
+            return res.status(400).json({
+                message: "A temperature reading is required for follow-up checks",
+            });
+        }
 
         if (auth.role === "RESIDENT" && visibility !== CommentVisibility.PUBLIC) {
             return res.status(403).json({ message: "Residents can only add public comments" });
@@ -109,6 +124,7 @@ router.post("/tickets/:id/comments", authenticate, idempotencyMiddleware, async 
                 visibility,
                 body: body.trim(),
                 temperatureReading: temperatureReading ?? null,
+                isFollowUpCheck,
             },
             include: { author: { select: { id: true, name: true, role: true } } },
         });

@@ -630,7 +630,7 @@
             "description": "Status updated"
           },
           "400": {
-            "description": "Invalid transition or expired reopen window"
+            "description": "Invalid transition, expired reopen window, or missing staff follow-up temperature check"
           }
         }
       }
@@ -683,6 +683,9 @@
         "responses": {
           "200": {
             "description": "Tickets merged"
+          },
+          "400": {
+            "description": "Invalid merge or missing staff follow-up on the controlled duplicate"
           },
           "409": {
             "description": "Duplicate already merged/closed or idempotency conflict"
@@ -756,6 +759,11 @@
                   },
                   "visibility": {
                     "$ref": "#/components/schemas/CommentVisibility"
+                  },
+                  "isFollowUpCheck": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Staff may mark a follow-up check when temperatureReading is supplied."
                   },
                   "temperatureReading": {
                     "type": "number",
@@ -1149,6 +1157,54 @@
         "responses": {
           "201": {
             "description": "Skill added to technician"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Technician or skill not found"
+          }
+        }
+      }
+    },
+    "/api/v1/technicians/{userId}/skills/{skillId}": {
+      "delete": {
+        "tags": [
+          "Technicians"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Remove skill from technician (ADMIN/MANAGER only)",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "skillId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Skill removed"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Technician skill assignment not found"
           }
         }
       }
@@ -1198,6 +1254,54 @@
         "responses": {
           "201": {
             "description": "Coverage added"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Technician or property not found"
+          }
+        }
+      }
+    },
+    "/api/v1/technicians/{userId}/coverage/{propertyId}": {
+      "delete": {
+        "tags": [
+          "Technicians"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Remove property coverage from technician (ADMIN/MANAGER only)",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "propertyId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Coverage removed"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Technician coverage assignment not found"
           }
         }
       }
@@ -1257,6 +1361,11 @@
                   },
                   "visibility": {
                     "$ref": "#/components/schemas/CommentVisibility"
+                  },
+                  "isFollowUpCheck": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Staff may mark a follow-up check when temperatureReading is supplied."
                   }
                 }
               }

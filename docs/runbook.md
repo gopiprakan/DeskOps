@@ -14,6 +14,16 @@ This runbook documents deployment preflight, rollback, secret rotation, PostgreS
 5. **Attachment Worker** (`node dist/workers/attachments.js` with `poppler-utils` installed for PDF previews)
 6. **Frontend Static Site** (built Vite bundle from `frontend/dist`)
 
+### Production release on Render
+
+Use the separate [production Blueprint](../render.production.yaml) for the verified main-branch release. The existing [staging Blueprint](../render.yaml) remains the rehearsal environment. The production file defines a static site, a Node 22 API and a Docker thumbnail worker. Automatic redeployment is off. The two Starter services incur charges if provisioned. Confirm the hosting choice with the team before importing this file.
+
+1. Rehearse the release in staging. Record the reviewed commit, the three service deploy IDs and the URLs. Keep the verified database backup and previous deploy IDs for rollback.
+2. Configure a separate production PostgreSQL database, Redis instance supporting BullMQ, private bucket and Sentry projects. Supply the API's required secret values in Render. The worker inherits its database, queue and storage settings from the API. Set the static site's API origin and frontend Sentry DSN at build time. Set both API and bucket CORS to the exact frontend origin.
+3. Inspect the production migration history with the procedure below. A fresh API deployment runs the forward migrations before starting. Complete migrations before starting the worker. Deploy all three services at the same reviewed main commit.
+4. Check the API endpoints below, then run a labelled sample ticket through resident creation, technician work, manager closure and duplicate merge. For a controlled ticket, first attempt closure without a follow-up comment, then add the reading and retry. Confirm the failed attempt leaves the ticket open and adds no closure event.
+5. Record evidence from staging and production, including a PDF thumbnail, two-session update, worker recovery, Sentry event and a working login for each role. Share passwords through the submission portal or a private channel.
+
 ### Migration Preflight (Before Deploying New Code)
 Never run `prisma migrate reset` or destructive schema drops against staging or production.
 
@@ -33,7 +43,7 @@ If `npx prisma migrate status` reports drift or failed migrations:
 
 ### Post-Deploy Smoke Checks
 1. Process liveness: `GET /health` → HTTP `200` (`{ "status": "ok" }`)
-2. Database readiness: `GET /ready` → HTTP `200` (`{ "status": "ready", "database": "up" }`)
+2. Database readiness: `GET /ready` → HTTP `200` (`{ "status": "ready", "database": "connected" }`)
 3. OpenAPI spec availability: `GET /docs/openapi.json` → HTTP `200`
 4. Verify structured Pino JSON logs emit `requestId` without leaking secrets (`password`, `authorization`, `refreshToken` redacted).
 
@@ -109,13 +119,12 @@ pg_restore --clean --if-exists --no-owner -U deskops_restore -d deskops_restore 
 
 ## 6. Dependency Advisory Triage (`npm audit`)
 
-Running `npm audit` (without `--force`) identifies the following remaining transitive/major advisories as of `2026-12-05`. Major upgrades (`npm audit fix --force`) are deferred to scheduled Phase 2 dependency maintenance rather than applied blindly before submission:
+As of `2026-12-06`, `sharp` was upgraded cleanly to `^0.35.6`, resolving all three `sharp` parser advisories in backend production dependencies (verified against live PNG/JPEG/PDF thumbnail generation tests). Running `npm audit --omit=dev` (without `--force`) identifies two remaining upstream CLI/schema-tooling advisories (4 dependency-tree nodes under `prisma`). Breaking major upgrades (`npm audit fix --force`) are deferred to scheduled Phase 2 dependency maintenance pending mentor approval:
 
 | Package | Advisory Summary | Scope / Risk Assessment & Current Mitigation |
 |---|---|---|
-| `prisma` (`deepmerge-ts`, `effect`) | Build/CLI schema tooling advisories fixed only in `prisma@7+` | CLI/migration tooling only; not exposed to untrusted user requests at runtime. |
-| `sharp` (`<=0.35.5-rc.1`) | libvips/libheif/librsvg parser advisories fixed in `0.35.6` | Mitigated by strict `10 MiB` size cap, `image/jpeg`/`image/png` magic-byte checks prior to `sharp(..., { limitInputPixels: 25000000 })`, and non-HEIF/non-SVG allow-list. |
-| `socket.io-client` (`ws`) | Transitive `ws` advisory (`GHSA-37g9-w4hg-h9qr`) | Audit suggests downgrading to `4.2.0`; kept on `4.8.4` matching server until upstream `engine.io-client` updates `ws`. Browser clients use native browser `WebSocket`, not Node `ws`. |
+| `prisma` (`@prisma/config` -> `deepmerge-ts <8.0.0`, `effect <=3.22.0`) | `GHSA-ggr8-5vv4-36mx` (stack exhaustion) and `GHSA-7589-6fvf-x4pw` (ReDoS), fixed only in breaking `prisma@7.10.1` | Build/CLI/migration tooling (`prisma.config.ts`) only; not exposed to untrusted user requests at runtime. Pinned on `prisma@^6.19.3`; requires mentor/Phase-2 approval for `prisma@7+` major upgrade. |
+| `socket.io-client` (`ws`) | Transitive `ws` advisory (`GHSA-37g9-w4hg-h9qr`) in frontend/dev tooling | Kept on `4.8.4` matching server until upstream `engine.io-client` updates `ws`. Browser clients use native browser `WebSocket`, not Node `ws`. |
 | `react-router` / `react-router-dom` | Advisories (`<=7.18.2`) primarily targeting SSR/framework loaders | DeskOps uses client-side SPA `BrowserRouter` only (no SSR hydration or `redirect()` loaders) with static `<Route>` paths. |
-| `zod` (frontend `<4.6.6`) | Memory exhaustion on oversized constrained collections | Backend API enforces `zod@4.6.7` server-side; frontend only validates bounded user forms before submission. |
+| `zod` (frontend `<4.6.6`) | Memory exhaustion on oversized constrained collections | Backend API enforces `zod@^4.6.7` server-side; frontend only validates bounded user forms before submission. |
 | `vitest`, `vite`, `esbuild`, `tinypool` (frontend devDeps) | Dev/test runner advisories fixed in `vitest@5.1.2` | Dev/CI-only tooling; excluded from compiled `frontend/dist` production static assets. |

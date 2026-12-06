@@ -15,6 +15,6 @@ All notable project changes will be documented here.
 - **Frontend SPA (`frontend/`):** React 18 + Vite + Tailwind + TanStack Query + Socket.io Client app with role-based dashboards, DB-aggregated metrics (`/api/v1/tickets/metrics`), searchable Property/Unit/Eligible-Technician dropdowns, cross-tab `BroadcastChannel`/`Web Locks` session coordination, and Playwright E2E suite.
 - **Delivery & Documentation:** Updated `.github/workflows/ci.yml` (backend coverage, live S3/Redis/Postgres integration, frontend build/unit/Playwright E2E), `render.yaml`, ADRs `0001–0005`, operational runbook, Postman collection, and release notes.
 
-### Pending Mentor Confirmation
-- Exact **FR-1.08** temperature-controlled closure rule.
+### Release blockers
+- FR-1.08 acceptance tests detect missing follow-up checks in status and merge transactions.
 - Final sign-off on provisional `TICKET_REOPEN_WINDOW_HOURS=72` reopen policy and ADR acceptance status.

@@ -4,6 +4,10 @@ import { TicketStatus } from "@prisma/client";
 import app from "../../src/app";
 import { prisma } from "../../src/config/prisma";
 import {
+  runWithTenantContext,
+  TenantScopeError,
+} from "../../src/config/tenant-context";
+import {
   assertIntegrationEnv,
   cleanTestDatabase,
   createSeededTicket,
@@ -450,5 +454,147 @@ describe("AC-1.1 PostgreSQL Multi-Tenant Isolation & RBAC Integration", () => {
       organisationId: orgA.organisationId,
       role: "ADMIN",
     });
+  });
+
+  it("enforces middleware-level Prisma query scoping inside async tenant context even without explicit where.organisationId", async () => {
+    const orgATicket = await createSeededTicket({
+      organisationId: orgA.organisationId,
+      propertyId: orgA.propertyId,
+      unitId: orgA.unitId,
+      createdById: orgA.resident1.id,
+      title: "Scoped Org A Ticket",
+    });
+    const orgBTicket = await createSeededTicket({
+      organisationId: orgB.organisationId,
+      propertyId: orgB.propertyId,
+      unitId: orgB.unitId,
+      createdById: orgB.resident1.id,
+      title: "Scoped Org B Ticket",
+    });
+
+    // Unauthenticated/system context sees both organisations' tickets (e.g. login/webhook/worker)
+    expect(await prisma.ticket.count()).toBe(9);
+
+    await runWithTenantContext(orgA.organisationId, async () => {
+      // Nested include queries remain strictly scoped to orgA
+      const visible = await prisma.ticket.findMany({
+        include: { property: true, unit: true, comments: true },
+      });
+      expect(visible.length).toBe(5);
+      expect(
+        visible.every(
+          (t) =>
+            t.organisationId === orgA.organisationId &&
+            t.property.organisationId === orgA.organisationId &&
+            t.unit.organisationId === orgA.organisationId
+        )
+      ).toBe(true);
+      expect(visible.map((t) => t.id)).toContain(orgATicket.id);
+      expect(visible.map((t) => t.id)).not.toContain(orgBTicket.id);
+
+      const leakedLookup = await prisma.ticket.findFirst({
+        where: { id: orgBTicket.id },
+      });
+      expect(leakedLookup).toBeNull();
+
+      const uniqueCrossTenant = await prisma.ticket.findUnique({
+        where: { id: orgBTicket.id },
+      });
+      expect(uniqueCrossTenant).toBeNull();
+
+      await expect(
+        prisma.ticket.create({
+          data: {
+            organisationId: orgB.organisationId,
+            propertyId: orgB.propertyId,
+            unitId: orgB.unitId,
+            createdById: orgB.resident1.id,
+            title: "Disallowed cross-org write",
+            description: "Should be blocked by tenant middleware",
+          },
+        })
+      ).rejects.toThrow(TenantScopeError);
+
+      // Nested relation referencing Org B property/unit fails composite FK even if organisationId is injected
+      await expect(
+        prisma.ticket.create({
+          data: {
+            organisationId: orgA.organisationId,
+            propertyId: orgB.propertyId,
+            unitId: orgB.unitId,
+            createdById: orgA.resident1.id,
+            title: "Disallowed cross-org relation link",
+            description: "Should be blocked by composite foreign key",
+          },
+        })
+      ).rejects.toThrow();
+
+      // Single-record update & delete by foreign primary key must fail and leave Org B untouched
+      await expect(
+        prisma.ticket.update({
+          where: { id: orgBTicket.id },
+          data: { title: "Tampered by Org A" },
+        })
+      ).rejects.toThrow();
+
+      await expect(
+        prisma.ticket.delete({
+          where: { id: orgBTicket.id },
+        })
+      ).rejects.toThrow();
+
+      const updatedMany = await prisma.ticket.updateMany({
+        where: { id: orgBTicket.id },
+        data: { title: "Tampered updateMany" },
+      });
+      expect(updatedMany.count).toBe(0);
+
+      const deletedMany = await prisma.ticket.deleteMany({
+        where: { id: orgBTicket.id },
+      });
+      expect(deletedMany.count).toBe(0);
+
+      // Interactive $transaction inherits tenant scoping automatically
+      await prisma.$transaction(async (tx) => {
+        const txTickets = await tx.ticket.findMany();
+        expect(
+          txTickets.every((t) => t.organisationId === orgA.organisationId)
+        ).toBe(true);
+        expect(txTickets.map((t) => t.id)).not.toContain(orgBTicket.id);
+
+        await expect(
+          tx.ticket.update({
+            where: { id: orgBTicket.id },
+            data: { title: "Tx Tamper" },
+          })
+        ).rejects.toThrow();
+      });
+    });
+
+    // Concurrent tenant contexts stay strictly isolated across async awaits
+    const [concurrentA, concurrentB] = await Promise.all([
+      runWithTenantContext(orgA.organisationId, async () => {
+        await Promise.resolve();
+        return prisma.ticket.findMany();
+      }),
+      runWithTenantContext(orgB.organisationId, async () => {
+        await Promise.resolve();
+        return prisma.ticket.findMany();
+      }),
+    ]);
+    expect(concurrentA.length).toBe(5);
+    expect(concurrentB.length).toBe(4);
+    expect(
+      concurrentA.every((t) => t.organisationId === orgA.organisationId)
+    ).toBe(true);
+    expect(
+      concurrentB.every((t) => t.organisationId === orgB.organisationId)
+    ).toBe(true);
+
+    // Org B record remained completely untouched in unauthenticated check
+    const orgBVerify = await prisma.ticket.findUniqueOrThrow({
+      where: { id: orgBTicket.id },
+    });
+    expect(orgBVerify.title).toBe("Scoped Org B Ticket");
   });
 });
