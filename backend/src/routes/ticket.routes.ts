@@ -305,18 +305,18 @@ router.get(
         ...(status ? { status } : {}),
         ...(decodedCursor
           ? {
-              AND: [
-                {
-                  OR: [
-                    { createdAt: { lt: decodedCursor.createdAt } },
-                    {
-                      createdAt: decodedCursor.createdAt,
-                      id: { lt: decodedCursor.id },
-                    },
-                  ],
-                },
-              ],
-            }
+            AND: [
+              {
+                OR: [
+                  { createdAt: { lt: decodedCursor.createdAt } },
+                  {
+                    createdAt: decodedCursor.createdAt,
+                    id: { lt: decodedCursor.id },
+                  },
+                ],
+              },
+            ],
+          }
           : {}),
       };
 
@@ -349,9 +349,9 @@ router.get(
       const nextCursor =
         hasMore && lastTicket && lastTicket.createdAt
           ? encodeTicketCursor({
-              createdAt: lastTicket.createdAt,
-              id: lastTicket.id,
-            })
+            createdAt: lastTicket.createdAt,
+            id: lastTicket.id,
+          })
           : null;
 
       res.status(200).json({
@@ -389,8 +389,8 @@ router.get(
         auth.role === UserRole.RESIDENT
           ? { createdById: auth.userId }
           : auth.role === UserRole.TECHNICIAN
-          ? { assignedToId: auth.userId }
-          : {};
+            ? { assignedToId: auth.userId }
+            : {};
 
       const baseWhere: Prisma.TicketWhereInput = {
         organisationId: auth.organisationId,
@@ -955,6 +955,26 @@ router.patch(
             };
           }
         }
+        // Require a follow-up temperature check before closing
+        // a temperature-controlled ticket.
+        if (
+          nextStatus === TicketStatus.CLOSED &&
+          ticket.isTemperatureControlled
+        ) {
+          const followUpCheck = await tx.ticketComment.findFirst({
+            where: {
+              organisationId: auth.organisationId,
+              ticketId: ticket.id,
+              isFollowUpCheck: true,
+              temperatureReading: { not: null },
+            },
+            select: { id: true },
+          });
+
+          if (!followUpCheck) {
+            return { type: "TEMPERATURE_CHECK_REQUIRED" as const };
+          }
+        }
 
         const updateData: {
           status: TicketStatus;
@@ -1015,6 +1035,14 @@ router.patch(
         res.status(400).json({ message: "Invalid ticket status transition" });
         return;
       }
+      if (result.type === "TEMPERATURE_CHECK_REQUIRED") {
+        res.status(400).json({
+          message:
+            "A follow-up temperature check with a temperature reading is required before closing this ticket",
+        });
+        return;
+      }
+
 
       if (result.type === "REOPEN_INVALID") {
         res.status(400).json({ message: result.message });
