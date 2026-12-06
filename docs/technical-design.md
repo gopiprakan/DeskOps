@@ -135,15 +135,35 @@ Proposed endpoints:
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| POST | /api/v1/auth/login | User login |
-| GET | /api/v1/tickets | List tickets |
+| POST | /api/v1/auth/login | User login (issues access + rotated refresh token) |
+| POST | /api/v1/auth/refresh | Rotate refresh token and issue new token pair |
+| POST | /api/v1/auth/logout | Revoke refresh token or all user sessions |
+| GET | /api/v1/auth/me | Get authenticated user claims |
+| GET | /api/v1/tickets | List tickets (stable cursor pagination) |
+| GET | /api/v1/tickets/metrics | Database-aggregated ticket metrics scoped to caller role & tenant |
 | POST | /api/v1/tickets | Create a ticket |
 | GET | /api/v1/tickets/:id | Get ticket details |
 | PATCH | /api/v1/tickets/:id/status | Change ticket status |
-| POST | /api/v1/tickets/:id/assign | Assign a technician |
+| PATCH | /api/v1/tickets/:id/assign | Assign a technician |
 | GET | /api/v1/tickets/:id/history | View ticket history |
+| GET | /api/v1/properties | Search tenant-scoped properties (`?search=`) |
+| GET | /api/v1/units | Search tenant-scoped units filtered by `?propertyId=` and `?search=` |
+| GET | /api/v1/technicians | Search tenant technicians with `?eligibleForTicketId=` filtering (`ADMIN`, `MANAGER`) |
+| POST | /api/v1/skills | Create an organisation skill (`ADMIN`, `MANAGER`) |
+| GET | /api/v1/skills | List organisation skills |
+| GET | /api/v1/technicians/:userId | View technician profile, skills and property coverage |
+| POST | /api/v1/technicians/:userId/skills | Assign a skill to a technician (`ADMIN`, `MANAGER`) |
+| DELETE | /api/v1/technicians/:userId/skills/:skillId | Remove a skill from a technician (`ADMIN`, `MANAGER`) |
+| POST | /api/v1/technicians/:userId/coverage | Assign property coverage (`ADMIN`, `MANAGER`) |
+| DELETE | /api/v1/technicians/:userId/coverage/:propertyId | Remove property coverage (`ADMIN`, `MANAGER`) |
 | POST | /api/v1/tickets/:id/comments | Add a comment |
+| POST | /api/v1/tickets/:id/merge | Merge duplicate ticket into target (`ADMIN`, `MANAGER`) |
 | POST | /api/v1/tickets/:id/attachments | Request an upload URL |
+| POST | /api/v1/email/inbound | Inbound email webhook (`x-email-signature` HMAC-SHA256) |
+| POST | /api/v1/email/mock | Mock inbound email adapter (`ADMIN`, `MANAGER`) |
+| GET | /api/v1/admin/queues/failed | Inspect tenant-scoped failed BullMQ jobs (`ADMIN`) |
+| POST | /api/v1/admin/queues/:queueName/jobs/:jobId/replay | Controlled failed-job replay with audit log (`ADMIN`) |
+| GET | /api/v1/admin/audit-logs | Paginated tenant administrative audit log view (`ADMIN`) |
 
 All request inputs will be validated using Zod. APIs will use a consistent error response format, cursor pagination and idempotency keys for create operations.
 
@@ -174,7 +194,7 @@ Access will be enforced by backend authorization checks, not only by hiding fron
 | FR-1.05 Email-to-ticket | Inbound email webhook or compatible mock endpoint |
 | FR-1.06 Real-time updates | Socket.io |
 | FR-1.07 Comments | Internal and public comment visibility |
-| FR-1.08 Client-specific rule | Pending mentor confirmation |
+| FR-1.08 Client-specific rule | Provisional temperature zone and initial reading validation; optional comment readings; exact client rule pending mentor confirmation |
 
 ## 11. Non-Functional Requirements
 
@@ -196,7 +216,7 @@ Access will be enforced by backend authorization checks, not only by hiding fron
 
 The duplicate ticket will be closed, and its comments and watchers will be moved to the original ticket.
 
-An impact estimate will be prepared covering affected data, API, interface, testing, effort and risks when the change request is issued.
+An impact estimate has been prepared covering affected data, API, interface, testing, effort and risks: see [CR-1 Impact Estimate](cr-1-impact-estimate.md). Implementation is gated on the teammate-owned watcher model (`TicketWatcher`).
 
 ## 13. Testing Strategy
 
@@ -226,7 +246,7 @@ Environment variables will be managed outside the repository. An `.env.example` 
 | Individual or team assignment | confirmation success |
 | Assigned product module | confirm |
 | GitHub repository | https://github.com/gopiprakan/DeskOps.git |
-| Client-specific rule (FR-1.08) | done |
+| Client-specific rule (FR-1.08) | provisional; exact Frostmere rule unconfirmed |
 | Final database relationships | To be reviewed |
 | External email provider | Mock endpoint available as fallback |
 
@@ -296,9 +316,10 @@ Proposed table responsibilities:
 | Unit | organisationId, unitId, propertyId, unit label; property must belong to same organisation |
 | User | organisationId, userId, email, passwordHash, role, account status; unique email within organisation |
 | TechnicianProfile | organisationId, userId, availability/profile fields |
-| TechnicianSkill | organisationId, technicianUserId, skillId |
-| TechnicianPropertyCoverage | organisationId, technicianUserId, propertyId |
-| Ticket | organisationId, ticketId, unitId, createdBy, category, priority, status, timestamps |
+| Skill | organisationId, id, name; unique name within organisation |
+| TechnicianSkill | organisationId, technicianProfileId, skillId; composite FK to TechnicianProfile and Skill |
+| TechnicianPropertyCoverage | organisationId, technicianProfileId, propertyId; composite FK to TechnicianProfile and Property |
+| Ticket | organisationId, ticketId, unitId, createdBy, requiredSkillId (optional), priority, status, timestamps |
 | TicketEvent | organisationId, ticketId, actorUserId, eventType, before/after values, createdAt |
 | Comment | organisationId, ticketId, authorUserId, visibility, body, createdAt |
 | Attachment | organisationId, ticketId, uploaderUserId, objectKey, contentType, sizeBytes, status |
@@ -325,6 +346,12 @@ The requirements name the states and require a strict state machine, but do not 
 
 The service layer must validate the transition. A status change and its TicketEvent record must be written in one database transaction. The API must reject illegal transitions with a consistent 4xx error. The reopen window must be configurable, not hard-coded.
 
+**Proposed reopen-window policy (pending mentor confirmation):**
+- Default window: `72` hours, configured via `TICKET_REOPEN_WINDOW_HOURS` (validated as a positive integer).
+- Permitted edge: `RESOLVED -> IN_PROGRESS` only (`CLOSED` tickets cannot reopen).
+- Authorised roles: `ADMIN` and `MANAGER` within their organisation, and `RESIDENT` for their own created tickets only; `TECHNICIAN` cannot reopen tickets.
+- Safety & audit rules: Reopen is rejected if `resolvedAt` is `null` or if `now - resolvedAt > window`; on success, `resolvedAt` is cleared (`null`), `assignedToId` is preserved, and the actor/transition is recorded atomically in `TicketEvent`.
+
 ### 18.4 Assignment concurrency
 
 The critical assignment operation must be transactional.
@@ -332,7 +359,7 @@ The critical assignment operation must be transactional.
 Proposed behavior:
 1. Authenticate the caller and establish organisation context.
 2. Confirm the ticket and technician belong to the same organisation.
-3. Confirm the technician covers the ticket's property and has the required skills.
+3. Confirm the technician covers the ticket's property (`TechnicianPropertyCoverage`) and, when `requiredSkillId` is set on the ticket, holds the required skill (`TechnicianSkill`). See [Skills & Property Coverage Guide](skills-coverage-guide.md) for API details and existing-technician onboarding/backfill steps.
 4. Perform a conditional write or row-locked transaction so only one concurrent request can claim an unassigned ticket.
 5. Create the assignment record and audit event only for the winning request.
 6. Return a conflict response to losing concurrent requests.
@@ -343,13 +370,15 @@ Acceptance test: send 20 parallel assignment requests for the same unassigned ti
 
 - All application routes use the `/api/v1` prefix.
 - Request bodies, query strings and path parameters are validated using Zod.
-- List endpoints use cursor pagination; response metadata includes the next cursor when more records exist.
-- Create endpoints accept an idempotency key and persist the result for safe retries.
-- OpenAPI documentation is published at `/docs`.
-- Proposed uniform error shape:
+- `X-Request-Id` middleware validates or generates a correlation ID returned in headers, structured Pino logs, Sentry tags, and error bodies.
+- `GET /api/v1/tickets` and `GET /api/v1/admin/audit-logs` use deterministic cursor pagination (`createdAt DESC, id DESC`), returning `nextCursor` and `pagination: { limit, hasMore, nextCursor }`.
+- Protected POST operations support tenant-scoped `Idempotency-Key` headers stored in `IdempotencyRecord` with `IN_PROGRESS` concurrency guards and payload-hash conflict checks (`409 IDEMPOTENCY_CONFLICT`).
+- Interactive Swagger UI is served at `/docs` with the OpenAPI 3.0.3 JSON specification at `/docs/openapi.json`.
+- Uniform error shape (preserving top-level `message` for backward compatibility):
 
 ```json
 {
+  "message": "The request is invalid.",
   "error": {
     "code": "VALIDATION_ERROR",
     "message": "The request is invalid.",
@@ -357,8 +386,6 @@ Acceptance test: send 20 parallel assignment requests for the same unassigned ti
   }
 }
 ```
-
-The error format is a design proposal and should be implemented consistently by the API error handler.
 
 ### 18.6 Attachments
 
@@ -373,48 +400,55 @@ The browser must not be trusted as the sole source of file type or size validati
 
 ### 18.7 Email-to-ticket
 
-- An inbound provider webhook or compatible mock endpoint accepts the required inbound email payload.
-- The backend normalises sender, subject, body and provider message identifiers.
-- A new message creates a ticket, or a reply token in the subject identifies an existing ticket to thread onto.
-- Webhook processing must be idempotent so provider retries do not create duplicate tickets/comments.
-- Provider signature verification must be used when a real provider is configured.
-- The mock endpoint must preserve the same application payload contract if a free provider plan is unavailable.
+- `POST /api/v1/email/inbound` verifies HMAC-SHA256 webhook signatures (`x-email-signature` with `EMAIL_WEBHOOK_SECRET` over raw request body) and validates payloads via Zod.
+- `POST /api/v1/email/mock` enforces JWT authentication and `ADMIN` / `MANAGER` roles, deriving `organisationId` from authenticated context and sharing `processInboundEmail`.
+- Senders are resolved and authorised within `organisationId`; emails without a reply token create tickets (excluding `TECHNICIAN` senders, resolving unit from explicit `unitId`/`propertyId` or matching `Resident.email`).
+- Replies containing a verified HMAC reply token (`[Ref: DESKOPS-<ticketId>-<16hex>]`) thread comments onto the target ticket if permitted by role/ownership (`ADMIN`/`MANAGER`, creator `RESIDENT` with `PUBLIC` visibility only, or assigned `TECHNICIAN`), returning `409` for merged tickets.
+- Duplicate deliveries are prevented via the `InboundEmailMessage` table keyed on `(organisationId, providerMessageId)` inside transactions and `P2002` race handling.
 
 ### 18.8 Comments and real-time updates
 
-- Each comment is marked `internal` or `public`.
-- Residents can see public comments only. Staff-only internal comments must never be sent to resident responses or resident Socket.io rooms.
-- Socket.io connections must be authenticated before joining rooms.
-- Room membership must be scoped by organisation and authorised ticket access; the client must not choose an arbitrary tenant room.
-- A committed ticket change emits an event to authorised users only. The database remains the source of truth if a client misses a real-time event.
+- Each comment is marked `PUBLIC` or `INTERNAL`. Residents can see public comments only; staff-only internal comments must never be sent to resident HTTP responses or resident Socket.io rooms.
+- Socket.io attaches to the HTTP server and authenticates every handshake with a valid `JWT_ACCESS_SECRET` (`HS256`) token (`sub`, `organisationId`, `role`).
+- Authenticated clients join tenant-scoped rooms automatically (`org:<orgId>:user:<userId>`, and `org:<orgId>:staff` for `ADMIN`/`MANAGER`) and join `org:<orgId>:ticket:<ticketId>:public` (plus `:internal` for non-`RESIDENT` roles only) after passing `ticket:join` tenant and role authorization checks.
+- Committed mutations emit `ticket:created`, `ticket:assigned`, `ticket:status_updated`, `comment:created`, and `ticket:merged` only after DB commits succeed, routing `INTERNAL` comments exclusively to staff, internal ticket rooms, and the assigned technician's user room (never to resident rooms or public ticket rooms). Reassignments and status broadcasts also evict stale ticket-room memberships when assignee/creator authorization changes. The database remains the source of truth if a client misses a real-time event.
 
-### 18.9 Background jobs and reliability
+### 18.9 Background jobs, reliability, and auditability
 
-BullMQ workers will be used for asynchronous tasks such as thumbnail generation and inbound email processing where appropriate.
+BullMQ workers (`attachments` queue with exponential backoff and dead-letter handoff to `attachments-dlq`) handle asynchronous thumbnail processing:
 
-- Retry transient failures with backoff.
-- Move exhausted jobs to a dead-letter queue.
-- Provide an admin-visible failed-job view and a controlled replay operation.
-- Make job handlers idempotent.
-- Expose `/health` for process health and `/ready` for dependency readiness.
-- Verify recovery by stopping a worker during a job and demonstrating that processing resumes safely.
+- Exhausted jobs move to `attachments-dlq` while retaining failed state for inspection and marking the `Attachment` record `FAILED`.
+- `ADMIN` users can inspect tenant-filtered failed jobs at `GET /api/v1/admin/queues/failed` and perform controlled replay via `POST /api/v1/admin/queues/:queueName/jobs/:jobId/replay`.
+- `AuditLog` captures sensitive administrative and security actions (login, refresh-token reuse revocation, logout, ticket assignments/status changes/merges, skill/coverage management, and failed-job replays) after redacting passwords, tokens, and secrets, exposed to `ADMIN` users at `GET /api/v1/admin/audit-logs`.
+- Refresh tokens are issued on `/auth/login`, rotated once per use via `/auth/refresh` (storing only SHA-256 hashes in `RefreshToken` with session-family revocation on token reuse and cross-tenant `404` protection), and revocable via `/auth/logout`.
+- `/health` exposes process health and `/ready` checks PostgreSQL connectivity.
 
-### 18.10 Proposed role-by-action matrix
+### 18.10 Role-by-Action Permission Matrix
 
-The project document requires a permission matrix but does not prescribe exact role names or every permission. This initial matrix is a proposal for review.
+Backend routes enforce strict JWT authentication, tenant scoping (`organisationId`), and explicit `requireRole(...)` + resource ownership guards. The table below documents the implemented Phase 1 permission matrix across all four system roles (with provisional rules noted where awaiting mentor sign-off):
 
-| Action | Resident | Technician | Admin / Staff |
-|---|---:|---:|---:|
-| Create a ticket | Own organisation | As permitted by policy | Yes |
-| View a ticket | Own tickets | Assigned/authorised tickets | Organisation scope |
-| Change ticket status | No | Assigned tickets, permitted transitions | Permitted administrative transitions |
-| Assign a technician | No | No | Yes |
-| Add public comment | Own/authorised tickets | Authorised tickets | Yes |
-| Add internal comment | No | Yes | Yes |
-| View internal comments | No | Yes | Yes |
-| Manage organisation/property/unit | No | No | Permission-controlled |
+| Action / Endpoint | Resident | Technician | Manager | Admin |
+|---|---:|---:|---:|---:|
+| Sign in / refresh / logout / profile (`/api/v1/auth/*`) | Own tenant | Own tenant | Own tenant | Own tenant |
+| Create ticket (`POST /api/v1/tickets`) | Yes | No (`403`) | Yes | Yes |
+| List tickets & dashboard metrics (`GET /api/v1/tickets`, `/metrics`) | Own created | Assigned | All in tenant | All in tenant |
+| View ticket details & history (`GET /api/v1/tickets/:id`, `/history`) | Own created | Assigned | All in tenant | All in tenant |
+| Search properties & units (`GET /api/v1/properties`, `/units`) | Own tenant | Own tenant | Own tenant | Own tenant |
+| Search technicians & eligibility (`GET /api/v1/technicians`) | No (`403`) | No (`403`) | Own tenant | Own tenant |
+| View skills directory & tech profile (`GET /api/v1/skills`, `/technicians/:userId`) | No (`403`) | Own profile + skills | Own tenant | Own tenant |
+| Manage skills & property coverage (`POST/DELETE /skills`, `/coverage`) | No (`403`) | No (`403`) | Own tenant | Own tenant |
+| Triage / close ticket (`PATCH /tickets/:id/status`) | No (`403`) | Work edges (`IN_PROGRESS`, `ON_HOLD`, `RESOLVED`) on assigned | Yes | Yes |
+| Reopen `RESOLVED` → `IN_PROGRESS` (72h proposed window) | Own created | No (`403`) | Yes | Yes |
+| Assign technician (`PATCH /tickets/:id/assign`) | No (`403`) | No (`403`) | Yes | Yes |
+| Merge duplicate ticket (CR-1 `POST /tickets/:id/merge`) | No (`403`) | No (`403`) | Yes | Yes |
+| Add/view `PUBLIC` comments & manage own watchers | Own created | Assigned (view/comment) | Yes | Yes |
+| Add/view `INTERNAL` comments & Socket `:internal` room | No (`403`/filtered) | Assigned | Yes | Yes |
+| Upload initiation & download attachments | Own created | Assigned | Yes | Yes |
+| Complete attachment upload (`POST .../complete`) | Own created (uploader) | Assigned (uploader) | Uploader | Uploader |
+| Send mock inbound email (`POST /api/v1/email/mock`) | No (`403`) | No (`403`) | Yes | Yes |
+| Failed BullMQ job inspection/replay & audit logs (`/admin/*`) | No (`403`) | No (`403`) | No (`403`) | Yes |
 
-The final matrix must be approved and each protected route must have at least one permitted-role test and one denied-role test.
+Every protected endpoint is covered by automated permitted-role, denied-role (`403`), and cross-tenant isolation (`404`) tests.
 
 ### 18.11 Acceptance-criteria traceability
 
@@ -436,7 +470,7 @@ The product title includes an SLA engine and the business context discusses agre
 - Whether the solo intern owns all product modules or a defined subset.
 - Mentor-confirmed backend framework choice (Express or NestJS).
 - Final role names, permissions and transition edges.
-- Reopen-window duration and who may reopen.
+- Reopen-window duration and who may reopen (proposed implementation uses `TICKET_REOPEN_WINDOW_HOURS=72` for `ADMIN`, `MANAGER`, and creator `RESIDENT`, pending mentor confirmation).
 - Email provider or mock endpoint contract.
 - S3-compatible storage provider and free-tier configuration.
 - Whether an existing repository/team workflow must be followed.

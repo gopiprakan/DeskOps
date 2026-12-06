@@ -1,0 +1,4 @@
+CREATE TABLE "Attachment" ("id" TEXT NOT NULL PRIMARY KEY,"organisationId" TEXT NOT NULL,"ticketId" TEXT NOT NULL,"uploaderId" TEXT NOT NULL,"filename" TEXT NOT NULL,"contentType" TEXT NOT NULL,"size" INTEGER NOT NULL,"uploadKey" TEXT NOT NULL UNIQUE,"objectKey" TEXT NOT NULL UNIQUE,"thumbnailKey" TEXT,"state" TEXT NOT NULL DEFAULT 'PENDING',"createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, CHECK ("size" BETWEEN 1 AND 10485760), CHECK ("state" IN ('PENDING','QUEUED','READY','FAILED')));
+CREATE INDEX "Attachment_organisationId_ticketId_idx" ON "Attachment"("organisationId","ticketId");
+ALTER TABLE "Attachment" ADD FOREIGN KEY ("organisationId","ticketId") REFERENCES "Ticket"("organisationId","id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "Attachment" ADD FOREIGN KEY ("organisationId","uploaderId") REFERENCES "User"("organisationId","id") ON DELETE RESTRICT ON UPDATE CASCADE;

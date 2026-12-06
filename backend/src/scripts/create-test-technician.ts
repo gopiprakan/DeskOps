@@ -1,4 +1,3 @@
-
 import "dotenv/config";
 import bcrypt from "bcryptjs";
 import { PrismaClient, UserRole } from "@prisma/client";
@@ -10,6 +9,8 @@ async function main() {
   const name = process.env.TEST_TECHNICIAN_NAME;
   const email = process.env.TEST_TECHNICIAN_EMAIL?.trim().toLowerCase();
   const password = process.env.TEST_TECHNICIAN_PASSWORD;
+  const propertyId = process.env.TEST_PROPERTY_ID?.trim();
+  const skillName = process.env.TEST_SKILL_NAME?.trim();
 
   if (!organisationId || !name || !email || !password) {
     throw new Error("Missing technician environment variables.");
@@ -31,7 +32,7 @@ async function main() {
 
   const passwordHash = await bcrypt.hash(password, 12);
 
-  const technician = await prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     const user = await tx.user.create({
       data: {
         organisationId,
@@ -42,7 +43,7 @@ async function main() {
       },
     });
 
-    await tx.technicianProfile.create({
+    const profile = await tx.technicianProfile.create({
       data: {
         organisationId,
         userId: user.id,
@@ -50,13 +51,64 @@ async function main() {
       },
     });
 
-    return user;
+    let assignedPropertyId: string | null = null;
+    if (propertyId) {
+      const property = await tx.property.findFirst({
+        where: { id: propertyId, organisationId },
+      });
+      if (!property) {
+        throw new Error("TEST_PROPERTY_ID not found in this organisation.");
+      }
+
+      await tx.technicianPropertyCoverage.create({
+        data: {
+          organisationId,
+          technicianProfileId: profile.id,
+          propertyId: property.id,
+        },
+      });
+      assignedPropertyId = property.id;
+    }
+
+    let assignedSkillId: string | null = null;
+    if (skillName) {
+      const skill = await tx.skill.upsert({
+        where: {
+          organisationId_name: { organisationId, name: skillName },
+        },
+        update: {},
+        create: {
+          organisationId,
+          name: skillName,
+        },
+      });
+
+      await tx.technicianSkill.create({
+        data: {
+          organisationId,
+          technicianProfileId: profile.id,
+          skillId: skill.id,
+        },
+      });
+      assignedSkillId = skill.id;
+    }
+
+    return { user, profileId: profile.id, assignedPropertyId, assignedSkillId };
   });
 
   console.log("Test technician created successfully.");
-  console.log("Technician ID:", technician.id);
-  console.log("Name:", technician.name);
-  console.log("Email:", technician.email);
+  console.log("Technician ID:", result.user.id);
+  console.log("Technician Profile ID:", result.profileId);
+  console.log("Name:", result.user.name);
+  console.log("Email:", result.user.email);
+  if (result.assignedPropertyId) {
+    console.log("Property Coverage ID:", result.assignedPropertyId);
+  } else {
+    console.log("Warning: No TEST_PROPERTY_ID supplied; add property coverage before assignment.");
+  }
+  if (result.assignedSkillId) {
+    console.log("Skill ID:", result.assignedSkillId);
+  }
 }
 
 main()

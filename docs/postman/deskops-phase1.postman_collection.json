@@ -1,0 +1,294 @@
+{
+  "info": {
+    "name": "DeskOps Phase 1 API",
+    "_postman_id": "deskops-phase1-v1",
+    "description": "Multi-tenant Phase 1 Ticketing Core API collection (FR-1.01 through FR-1.07, CR-1, NFR-04 through NFR-09).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:4000" },
+    { "key": "organisationId", "value": "" },
+    { "key": "accessToken", "value": "" },
+    { "key": "refreshToken", "value": "" },
+    { "key": "propertyId", "value": "" },
+    { "key": "unitId", "value": "" },
+    { "key": "ticketId", "value": "" },
+    { "key": "duplicateTicketId", "value": "" },
+    { "key": "technicianUserId", "value": "" },
+    { "key": "skillId", "value": "" },
+    { "key": "attachmentId", "value": "" },
+    { "key": "jobId", "value": "" }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+  },
+  "item": [
+    {
+      "name": "System",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/health"
+          }
+        },
+        {
+          "name": "Readiness Check",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/ready"
+          }
+        },
+        {
+          "name": "OpenAPI Spec JSON",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": "{{baseUrl}}/docs/openapi.json"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"organisationId\": \"{{organisationId}}\",\n  \"email\": \"admin@example.com\",\n  \"password\": \"<replace-password>\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "Refresh Token",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"organisationId\": \"{{organisationId}}\",\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/refresh"
+          }
+        },
+        {
+          "name": "Current User (/me)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/auth/me" }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\",\n  \"allSessions\": false\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/logout"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Lookups & Skills",
+      "item": [
+        {
+          "name": "Search Properties",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/properties" }
+        },
+        {
+          "name": "Search Units by Property",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/units?propertyId={{propertyId}}" }
+        },
+        {
+          "name": "List Eligible Technicians for Ticket",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/technicians?eligibleForTicketId={{ticketId}}"
+          }
+        },
+        {
+          "name": "List Skills",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/skills" }
+        },
+        {
+          "name": "Create Skill",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"HVAC\"\n}" },
+            "url": "{{baseUrl}}/api/v1/skills"
+          }
+        },
+        {
+          "name": "Get Technician Profile",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/technicians/{{technicianUserId}}" }
+        }
+      ]
+    },
+    {
+      "name": "Tickets",
+      "item": [
+        {
+          "name": "Dashboard Metrics",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/tickets/metrics" }
+        },
+        {
+          "name": "List Tickets (Cursor Paginated)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/tickets?limit=25" }
+        },
+        {
+          "name": "Create Ticket",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"propertyId\": \"{{propertyId}}\",\n  \"unitId\": \"{{unitId}}\",\n  \"title\": \"Chiller seal inspection\",\n  \"description\": \"Frost detected on cold bay intake valve\",\n  \"priority\": \"HIGH\",\n  \"isTemperatureControlled\": true,\n  \"temperatureZone\": \"Cold Bay A\",\n  \"temperatureReading\": 4.5\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/tickets"
+          }
+        },
+        {
+          "name": "Get Ticket Detail",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/tickets/{{ticketId}}" }
+        },
+        {
+          "name": "Get Ticket History",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/tickets/{{ticketId}}/history" }
+        },
+        {
+          "name": "Transition Status",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"TRIAGED\",\n  \"note\": \"Reviewed by triage desk\"\n}" },
+            "url": "{{baseUrl}}/api/v1/tickets/{{ticketId}}/status"
+          }
+        },
+        {
+          "name": "Assign Technician",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"technicianId\": \"{{technicianUserId}}\"\n}" },
+            "url": "{{baseUrl}}/api/v1/tickets/{{ticketId}}/assign"
+          }
+        },
+        {
+          "name": "Merge Duplicate Ticket (CR-1)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"duplicateTicketId\": \"{{duplicateTicketId}}\"\n}" },
+            "url": "{{baseUrl}}/api/v1/tickets/{{ticketId}}/merge"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Comments, Watchers & Attachments",
+      "item": [
+        {
+          "name": "List Comments",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/tickets/{{ticketId}}/comments" }
+        },
+        {
+          "name": "Add Comment",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"body\": \"Technician dispatched with spare gaskets\",\n  \"visibility\": \"PUBLIC\"\n}" },
+            "url": "{{baseUrl}}/api/v1/tickets/{{ticketId}}/comments"
+          }
+        },
+        {
+          "name": "Add Self as Watcher",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Idempotency-Key", "value": "{{$guid}}" }],
+            "url": "{{baseUrl}}/api/v1/tickets/{{ticketId}}/watchers"
+          }
+        },
+        {
+          "name": "Initiate Attachment Upload",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"filename\": \"valve.png\",\n  \"contentType\": \"image/png\",\n  \"size\": 1024\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/tickets/{{ticketId}}/attachments"
+          }
+        },
+        {
+          "name": "Download Verified Attachment & Thumbnail",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/tickets/{{ticketId}}/attachments/{{attachmentId}}/download" }
+        }
+      ]
+    },
+    {
+      "name": "Email & Admin Operations",
+      "item": [
+        {
+          "name": "Send Mock Inbound Email",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messageId\": \"msg-mock-001\",\n  \"senderEmail\": \"resident@example.com\",\n  \"subject\": \"Thermostat alarm in Bay 1\",\n  \"body\": \"Please check reading\", \n  \"propertyId\": \"{{propertyId}}\",\n  \"unitId\": \"{{unitId}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/email/mock"
+          }
+        },
+        {
+          "name": "List Failed Queue Jobs (ADMIN)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/admin/queues/failed?queue=attachments-dlq" }
+        },
+        {
+          "name": "Replay Failed Job (ADMIN)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Idempotency-Key", "value": "{{$guid}}" }],
+            "url": "{{baseUrl}}/api/v1/admin/queues/attachments-dlq/jobs/{{jobId}}/replay"
+          }
+        },
+        {
+          "name": "Inspect Audit Logs (ADMIN)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/admin/audit-logs?limit=25" }
+        }
+      ]
+    }
+  ]
+}

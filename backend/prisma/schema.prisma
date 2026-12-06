@@ -36,15 +36,29 @@ enum CommentVisibility {
   INTERNAL
 }
 
+enum InboundEmailAction {
+  TICKET_CREATED
+  COMMENT_ADDED
+}
+
+enum IdempotencyState {
+  IN_PROGRESS
+  COMPLETED
+}
+
 model Organisation {
   organisationId String   @id @default(cuid())
   name           String
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  users      User[]
-  properties Property[]
-  tickets    Ticket[]
+  users              User[]
+  properties         Property[]
+  tickets            Ticket[]
+  skills             Skill[]
+  inboundEmails      InboundEmailMessage[]
+  idempotencyRecords IdempotencyRecord[]
+  auditLogs          AuditLog[]
 }
 
 model User {
@@ -63,6 +77,10 @@ model User {
   assignedTickets Ticket[]           @relation("TicketAssignee")
   ticketEvents    TicketEvent[]      @relation("TicketEventActor")
   ticketComments  TicketComment[]    @relation("TicketCommentAuthor")
+  watchedTickets Watcher[]
+  attachments Attachment[]
+  mergedTickets Ticket[] @relation("TicketMergedBy")
+  refreshTokens  RefreshToken[]
 
   @@unique([organisationId, email])
   @@unique([organisationId, id])
@@ -76,9 +94,10 @@ model Property {
   address        String
   createdAt      DateTime @default(now())
 
-  organisation Organisation @relation(fields: [organisationId], references: [organisationId])
-  units        Unit[]
-  tickets      Ticket[]
+  organisation       Organisation                 @relation(fields: [organisationId], references: [organisationId])
+  units              Unit[]
+  tickets            Ticket[]
+  coveredTechnicians TechnicianPropertyCoverage[]
 
   @@unique([organisationId, id])
   @@index([organisationId])
@@ -123,11 +142,56 @@ model TechnicianProfile {
   availability   Boolean  @default(true)
   createdAt      DateTime @default(now())
 
-  user User @relation(fields: [organisationId, userId], references: [organisationId, id])
+  user               User                         @relation(fields: [organisationId, userId], references: [organisationId, id])
+  skills             TechnicianSkill[]
+  propertyCoverages  TechnicianPropertyCoverage[]
 
   @@unique([organisationId, userId])
   @@unique([organisationId, id])
   @@index([organisationId])
+}
+
+model Skill {
+  id             String   @id @default(cuid())
+  organisationId String
+  name           String
+  createdAt      DateTime @default(now())
+
+  organisation Organisation      @relation(fields: [organisationId], references: [organisationId])
+  technicians  TechnicianSkill[]
+  tickets      Ticket[]
+
+  @@unique([organisationId, id])
+  @@unique([organisationId, name])
+  @@index([organisationId])
+}
+
+model TechnicianSkill {
+  id                  String   @id @default(cuid())
+  organisationId      String
+  technicianProfileId String
+  skillId             String
+  createdAt           DateTime @default(now())
+
+  technician TechnicianProfile @relation(fields: [organisationId, technicianProfileId], references: [organisationId, id])
+  skill      Skill             @relation(fields: [organisationId, skillId], references: [organisationId, id])
+
+  @@unique([organisationId, technicianProfileId, skillId])
+  @@index([organisationId, skillId])
+}
+
+model TechnicianPropertyCoverage {
+  id                  String   @id @default(cuid())
+  organisationId      String
+  technicianProfileId String
+  propertyId          String
+  createdAt           DateTime @default(now())
+
+  technician TechnicianProfile @relation(fields: [organisationId, technicianProfileId], references: [organisationId, id])
+  property   Property          @relation(fields: [organisationId, propertyId], references: [organisationId, id])
+
+  @@unique([organisationId, technicianProfileId, propertyId])
+  @@index([organisationId, propertyId])
 }
 
 model Ticket {
@@ -135,9 +199,10 @@ model Ticket {
   organisationId String
   propertyId     String
   unitId         String
-  residentId     String?
-  createdById    String
-  assignedToId   String?
+  residentId      String?
+  createdById     String
+  assignedToId    String?
+  requiredSkillId String?
 
   title       String
   description String
@@ -152,21 +217,33 @@ model Ticket {
   updatedAt  DateTime  @updatedAt
   resolvedAt DateTime?
   closedAt   DateTime?
+  mergedIntoTicketId String?
+  mergedAt DateTime?
+  mergedById String?
+  mergedInto Ticket? @relation("TicketMerge", fields: [organisationId, mergedIntoTicketId], references: [organisationId, id], onDelete: Restrict)
+  mergedDuplicates Ticket[] @relation("TicketMerge")
+  mergedBy User? @relation("TicketMergedBy", fields: [organisationId, mergedById], references: [organisationId, id], onDelete: Restrict)
 
   organisation Organisation @relation(fields: [organisationId], references: [organisationId])
   property     Property     @relation(fields: [organisationId, propertyId], references: [organisationId, id])
   unit         Unit         @relation(fields: [organisationId, unitId], references: [organisationId, id])
   resident     Resident?    @relation(fields: [organisationId, residentId], references: [organisationId, id])
 
-  createdBy  User  @relation("TicketCreator", fields: [organisationId, createdById], references: [organisationId, id])
-  assignedTo User? @relation("TicketAssignee", fields: [organisationId, assignedToId], references: [organisationId, id])
+  createdBy     User   @relation("TicketCreator", fields: [organisationId, createdById], references: [organisationId, id])
+  assignedTo    User?  @relation("TicketAssignee", fields: [organisationId, assignedToId], references: [organisationId, id])
+  requiredSkill Skill? @relation(fields: [organisationId, requiredSkillId], references: [organisationId, id])
 
-  events   TicketEvent[]
-  comments TicketComment[]
+  events        TicketEvent[]
+  comments      TicketComment[]
+  watchers      Watcher[]
+  attachments   Attachment[]
+  inboundEmails InboundEmailMessage[]
 
   @@unique([organisationId, id])
   @@index([organisationId, status])
   @@index([organisationId, assignedToId])
+  @@index([organisationId, requiredSkillId])
+  @@index([organisationId, mergedIntoTicketId])
   @@index([organisationId, createdAt])
 }
 
@@ -196,13 +273,118 @@ model TicketComment {
   authorId       String
   body           String
   visibility     CommentVisibility @default(PUBLIC)
+  temperatureReading Decimal? @db.Decimal(6, 2)
   createdAt      DateTime          @default(now())
 
-  ticket Ticket @relation(fields: [organisationId, ticketId], references: [organisationId, id])
-
-  author User @relation("TicketCommentAuthor", fields: [organisationId, authorId], references: [organisationId, id])
+  ticket        Ticket                  @relation(fields: [organisationId, ticketId], references: [organisationId, id])
+  author        User                    @relation("TicketCommentAuthor", fields: [organisationId, authorId], references: [organisationId, id])
+  inboundEmails InboundEmailMessage[]
 
   @@unique([organisationId, id])
   @@index([organisationId, ticketId, createdAt])
   @@index([organisationId, authorId])
+}
+
+model Watcher {
+  organisationId String
+  ticketId String
+  userId String
+  createdAt DateTime @default(now())
+  ticket Ticket @relation(fields: [organisationId, ticketId], references: [organisationId, id])
+  user User @relation(fields: [organisationId, userId], references: [organisationId, id])
+  @@id([organisationId, ticketId, userId])
+  @@index([organisationId, userId])
+}
+
+model Attachment {
+  id String @id @default(cuid())
+  organisationId String
+  ticketId String
+  uploaderId String
+  filename String
+  contentType String
+  size Int
+  uploadKey String @unique
+  objectKey String @unique
+  thumbnailKey String?
+  state String @default("PENDING")
+  createdAt DateTime @default(now())
+  ticket Ticket @relation(fields: [organisationId,ticketId], references: [organisationId,id])
+  uploader User @relation(fields: [organisationId,uploaderId], references: [organisationId,id])
+  @@index([organisationId,ticketId])
+}
+
+model InboundEmailMessage {
+  id                String             @id @default(cuid())
+  organisationId    String
+  providerMessageId String
+  senderEmail       String
+  subject           String
+  action            InboundEmailAction
+  ticketId          String
+  commentId         String?
+  createdAt         DateTime           @default(now())
+
+  organisation Organisation   @relation(fields: [organisationId], references: [organisationId])
+  ticket       Ticket         @relation(fields: [organisationId, ticketId], references: [organisationId, id])
+  comment      TicketComment? @relation(fields: [organisationId, commentId], references: [organisationId, id])
+
+  @@unique([organisationId, providerMessageId])
+  @@index([organisationId, ticketId])
+}
+
+model IdempotencyRecord {
+  id             String           @id @default(cuid())
+  organisationId String
+  key            String
+  method         String
+  path           String
+  requestHash    String
+  state          IdempotencyState @default(IN_PROGRESS)
+  statusCode     Int?
+  responseBody   Json?
+  createdAt      DateTime         @default(now())
+  expiresAt      DateTime
+
+  organisation Organisation @relation(fields: [organisationId], references: [organisationId])
+
+  @@unique([organisationId, method, path, key])
+  @@index([expiresAt])
+}
+
+model RefreshToken {
+  id                String    @id @default(cuid())
+  organisationId    String
+  userId            String
+  familyId          String
+  tokenHash         String    @unique
+  expiresAt         DateTime
+  revokedAt         DateTime?
+  replacedByTokenId String?
+  createdAt         DateTime  @default(now())
+
+  user User @relation(fields: [organisationId, userId], references: [organisationId, id])
+
+  @@index([organisationId, userId])
+  @@index([familyId])
+  @@index([expiresAt])
+}
+
+model AuditLog {
+  id             String   @id @default(cuid())
+  organisationId String
+  actorId        String?
+  actorRole      String?
+  action         String
+  entityType     String
+  entityId       String
+  requestId      String?
+  metadata       Json?
+  createdAt      DateTime @default(now())
+
+  organisation Organisation @relation(fields: [organisationId], references: [organisationId])
+
+  @@index([organisationId, createdAt])
+  @@index([organisationId, action, createdAt])
+  @@index([organisationId, entityType, entityId])
 }

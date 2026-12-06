@@ -1,4 +1,3 @@
-
 import { prisma } from "../config/prisma";
 
 async function main() {
@@ -35,10 +34,28 @@ async function main() {
     },
   });
 
+  const skillName = process.env.TEST_SKILL_NAME?.trim() || "General Maintenance";
+  const skill = await prisma.skill.upsert({
+    where: {
+      organisationId_name: {
+        organisationId: admin.organisationId,
+        name: skillName,
+      },
+    },
+    update: {},
+    create: {
+      organisationId: admin.organisationId,
+      name: skillName,
+    },
+  });
+
   console.log({
+    organisationId: admin.organisationId,
     propertyId: property.id,
     unitId: unit.id,
     residentId: resident.id,
+    skillId: skill.id,
+    skillName: skill.name,
   });
 }
 

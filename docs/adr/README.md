@@ -1,11 +1,11 @@
 # Architecture Decision Records
 
-Record significant architecture decisions here using one Markdown file per decision.
+One Markdown file per significant architecture decision:
 
-Suggested format:
-- Context: what problem or decision is being considered?
-- Decision: what option was selected?
-- Consequences: what trade-offs follow?
-- Status: proposed, accepted or superseded.
-
-Do not mark a decision accepted until it has been reviewed as required.
+| ADR | Title | Status |
+|---|---|---|
+| [0001](0001-multi-tenant-composite-keys.md) | Multi-Tenant Composite Foreign Keys & Cross-Tenant 404 Semantics | Implemented (Pending Final Review) |
+| [0002](0002-refresh-token-rotation.md) | Hashed Refresh-Token Rotation & Cross-Tab Single-Flight Coordination | Implemented (Pending Final Review) |
+| [0003](0003-private-s3-attachments-bullmq.md) | Private S3 Presigned Attachments with Magic-Byte Verification & BullMQ Worker | Implemented (Pending Final Review) |
+| [0004](0004-realtime-socket-room-isolation.md) | Post-Commit Socket.io Room Isolation & Public/Internal Visibility Filtering | Implemented (Pending Final Review) |
+| [0005](0005-idempotency-and-api-standards.md) | Tenant-Scoped Idempotency Keys, Cursor Pagination & Consistent Error Envelope | Implemented (Pending Final Review) |
