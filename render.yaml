@@ -15,7 +15,7 @@ services:
     runtime: node
     plan: free
     rootDir: backend
-    buildCommand: npm ci && npx prisma generate && npm run build
+    buildCommand: npm ci --include=dev && npx prisma generate && npm run build
     startCommand: npm run start
     healthCheckPath: /ready
     envVars:
@@ -42,6 +42,10 @@ services:
         generateValue: true
       - key: EMAIL_WEBHOOK_SECRET
         generateValue: true
+      - key: EMAIL_REPLY_TOKEN_SECRET
+        generateValue: true
+      - key: REFRESH_TOKEN_TTL_DAYS
+        value: "7"
       - key: CORS_ORIGIN
         sync: false
       - key: S3_ENDPOINT
@@ -99,7 +103,7 @@ services:
     name: deskops-staging-web
     runtime: static
     rootDir: frontend
-    buildCommand: npm ci && npm run build
+    buildCommand: npm ci --include=dev && npm run build
     staticPublishPath: dist
     routes:
       - type: rewrite

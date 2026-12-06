@@ -25,8 +25,10 @@ Do not commit real secrets, tokens, or database credentials to this directory. A
 | `REDIS_URL` | API + Worker | Managed Redis / Upstash `redis://` or `rediss://` URL |
 | `CORS_ORIGIN` | API | Exact comma-separated allowed frontend origins (e.g. `https://deskops-staging-web.onrender.com`) |
 | `JWT_ACCESS_SECRET` | API | >= 32-char random secret (`HS256` access JWTs) |
-| `JWT_REFRESH_SECRET` | API | Separate >= 32-char random secret |
+| `JWT_REFRESH_SECRET` | API | Separate >= 32-char random secret placeholder |
+| `REFRESH_TOKEN_TTL_DAYS` | API | Refresh token lifetime in days (`7` default) |
 | `EMAIL_WEBHOOK_SECRET` | API | HMAC-SHA256 secret for `POST /api/v1/email/inbound` |
+| `EMAIL_REPLY_TOKEN_SECRET` | API | HMAC secret for signing email reply tokens (`[Ref: DESKOPS-...]`) |
 | `TICKET_REOPEN_WINDOW_HOURS` | API | Positive integer (`72` default, pending mentor confirmation) |
 | `S3_ENDPOINT` | API + Worker | Private R2/S3 endpoint (e.g. `https://<account>.r2.cloudflarestorage.com`) |
 | `S3_BUCKET` | API + Worker | Private bucket name (never public-read) |

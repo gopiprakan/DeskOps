@@ -14,7 +14,7 @@ COPY prisma ./prisma
 COPY prisma.config.ts tsconfig.json ./
 COPY src ./src
 
-RUN npx prisma generate && npm run build
+RUN DATABASE_URL="postgresql://placeholder:placeholder@127.0.0.1:5432/placeholder?schema=public" npx prisma generate && npm run build
 
 USER node
 CMD ["node", "dist/workers/attachments.js"]
