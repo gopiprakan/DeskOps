@@ -2,7 +2,9 @@ import { PrismaClient } from "@prisma/client";
 import { assertSafeTestDatabaseUrl } from "./test-db-guard";
 import {
   enforceTenantCreateData,
+  enforceTenantUpdateData,
   getTenantOrganisationId,
+  scopeUniqueWhereWithTenant,
   scopeWhereWithTenant,
   TenantScopeError,
 } from "./tenant-context";
@@ -11,15 +13,13 @@ const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
 };
 
-const SCOPED_WHERE_OPERATIONS = new Set([
+const SCOPED_WHERE_READ_OPERATIONS = new Set([
   "findFirst",
   "findFirstOrThrow",
   "findMany",
   "count",
   "aggregate",
   "groupBy",
-  "updateMany",
-  "deleteMany",
 ]);
 
 export function applyTenantIsolationExtension(base: PrismaClient): PrismaClient {
@@ -34,7 +34,7 @@ export function applyTenantIsolationExtension(base: PrismaClient): PrismaClient 
 
           const typedArgs = (args ?? {}) as Record<string, unknown>;
 
-          if (SCOPED_WHERE_OPERATIONS.has(operation)) {
+          if (SCOPED_WHERE_READ_OPERATIONS.has(operation)) {
             return query({
               ...typedArgs,
               where: scopeWhereWithTenant(
@@ -45,7 +45,14 @@ export function applyTenantIsolationExtension(base: PrismaClient): PrismaClient 
           }
 
           if (operation === "findUnique" || operation === "findUniqueOrThrow") {
-            const result = await query(args);
+            const scopedWhere = scopeUniqueWhereWithTenant(
+              typedArgs.where as Record<string, unknown> | undefined,
+              organisationId
+            );
+            const result = await query({
+              ...typedArgs,
+              where: scopedWhere,
+            } as typeof args);
             if (
               result &&
               typeof result === "object" &&
@@ -70,42 +77,58 @@ export function applyTenantIsolationExtension(base: PrismaClient): PrismaClient 
             } as typeof args);
           }
 
-          if (operation === "upsert") {
+          if (operation === "updateMany") {
             return query({
               ...typedArgs,
-              create: enforceTenantCreateData(typedArgs.create, organisationId),
-              update: enforceTenantCreateData(typedArgs.update, organisationId),
+              where: scopeWhereWithTenant(
+                typedArgs.where as Record<string, unknown> | undefined,
+                organisationId
+              ),
+              data: enforceTenantUpdateData(typedArgs.data, organisationId),
             } as typeof args);
           }
 
-          if (operation === "update" || operation === "delete") {
-            const where = typedArgs.where as Record<string, unknown> | undefined;
-            if (
-              where &&
-              "organisationId" in where &&
-              where.organisationId !== organisationId
-            ) {
-              throw new TenantScopeError(
-                "Cross-tenant single-record mutation blocked"
-              );
-            }
-            const compound = where
-              ? Object.values(where).find(
-                  (val) =>
-                    val &&
-                    typeof val === "object" &&
-                    "organisationId" in (val as Record<string, unknown>)
-                )
-              : undefined;
-            if (
-              compound &&
-              (compound as { organisationId?: unknown }).organisationId !==
+          if (operation === "deleteMany") {
+            return query({
+              ...typedArgs,
+              where: scopeWhereWithTenant(
+                typedArgs.where as Record<string, unknown> | undefined,
                 organisationId
-            ) {
-              throw new TenantScopeError(
-                "Cross-tenant composite-key mutation blocked"
-              );
-            }
+              ),
+            } as typeof args);
+          }
+
+          if (operation === "update") {
+            return query({
+              ...typedArgs,
+              where: scopeUniqueWhereWithTenant(
+                typedArgs.where as Record<string, unknown> | undefined,
+                organisationId
+              ),
+              data: enforceTenantUpdateData(typedArgs.data, organisationId),
+            } as typeof args);
+          }
+
+          if (operation === "delete") {
+            return query({
+              ...typedArgs,
+              where: scopeUniqueWhereWithTenant(
+                typedArgs.where as Record<string, unknown> | undefined,
+                organisationId
+              ),
+            } as typeof args);
+          }
+
+          if (operation === "upsert") {
+            return query({
+              ...typedArgs,
+              where: scopeUniqueWhereWithTenant(
+                typedArgs.where as Record<string, unknown> | undefined,
+                organisationId
+              ),
+              create: enforceTenantCreateData(typedArgs.create, organisationId),
+              update: enforceTenantUpdateData(typedArgs.update, organisationId),
+            } as typeof args);
           }
 
           return query(args);

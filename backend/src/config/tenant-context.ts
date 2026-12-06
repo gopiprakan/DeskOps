@@ -40,6 +40,52 @@ export function scopeWhereWithTenant(
   };
 }
 
+/**
+ * Scopes `WhereUniqueInput` while keeping top-level unique identifiers intact
+ * (`extendedWhereUnique`), blocking cross-tenant scalar or compound keys.
+ */
+export function scopeUniqueWhereWithTenant(
+  where: Record<string, unknown> | undefined,
+  organisationId: string
+): Record<string, unknown> {
+  if (!where) {
+    throw new TenantScopeError("Missing where clause in tenant-scoped mutation");
+  }
+
+  if (
+    "organisationId" in where &&
+    where.organisationId !== undefined &&
+    where.organisationId !== organisationId
+  ) {
+    throw new TenantScopeError("Cross-tenant unique lookup or mutation blocked");
+  }
+
+  for (const val of Object.values(where)) {
+    if (
+      val &&
+      typeof val === "object" &&
+      !Array.isArray(val) &&
+      "organisationId" in (val as Record<string, unknown>) &&
+      (val as { organisationId?: unknown }).organisationId !== organisationId
+    ) {
+      throw new TenantScopeError(
+        "Cross-tenant composite-key lookup or mutation blocked"
+      );
+    }
+  }
+
+  const existingAnd = Array.isArray(where.AND)
+    ? where.AND
+    : where.AND !== undefined
+      ? [where.AND]
+      : [];
+
+  return {
+    ...where,
+    AND: [...existingAnd, { organisationId }],
+  };
+}
+
 export function enforceTenantCreateData(
   data: unknown,
   organisationId: string
@@ -58,6 +104,24 @@ export function enforceTenantCreateData(
       );
     }
     return { ...rec, organisationId };
+  }
+  return data;
+}
+
+export function enforceTenantUpdateData(
+  data: unknown,
+  organisationId: string
+): unknown {
+  if (data && typeof data === "object" && !Array.isArray(data)) {
+    const rec = data as Record<string, unknown>;
+    if (
+      rec.organisationId !== undefined &&
+      rec.organisationId !== organisationId
+    ) {
+      throw new TenantScopeError(
+        "Refused cross-tenant organisationId reassignment"
+      );
+    }
   }
   return data;
 }

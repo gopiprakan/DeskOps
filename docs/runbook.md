@@ -119,13 +119,12 @@ pg_restore --clean --if-exists --no-owner -U deskops_restore -d deskops_restore 
 
 ## 6. Dependency Advisory Triage (`npm audit`)
 
-Running `npm audit` (without `--force`) identifies the following remaining transitive/major advisories as of `2026-12-05`. Major upgrades (`npm audit fix --force`) are deferred to scheduled Phase 2 dependency maintenance rather than applied blindly before submission:
+As of `2026-12-06`, `sharp` was upgraded cleanly to `^0.35.6`, resolving all three `sharp` parser advisories in backend production dependencies (verified against live PNG/JPEG/PDF thumbnail generation tests). Running `npm audit --omit=dev` (without `--force`) identifies two remaining upstream CLI/schema-tooling advisories (4 dependency-tree nodes under `prisma`). Breaking major upgrades (`npm audit fix --force`) are deferred to scheduled Phase 2 dependency maintenance pending mentor approval:
 
 | Package | Advisory Summary | Scope / Risk Assessment & Current Mitigation |
 |---|---|---|
-| `prisma` (`deepmerge-ts`, `effect`) | Build/CLI schema tooling advisories fixed only in `prisma@7+` | CLI/migration tooling only; not exposed to untrusted user requests at runtime. |
-| `sharp` (`<=0.35.5-rc.1`) | libvips/libheif/librsvg parser advisories fixed in `0.35.6` | Mitigated by strict `10 MiB` size cap, `image/jpeg`/`image/png` magic-byte checks prior to `sharp(..., { limitInputPixels: 25000000 })`, and non-HEIF/non-SVG allow-list. |
-| `socket.io-client` (`ws`) | Transitive `ws` advisory (`GHSA-37g9-w4hg-h9qr`) | Audit suggests downgrading to `4.2.0`; kept on `4.8.4` matching server until upstream `engine.io-client` updates `ws`. Browser clients use native browser `WebSocket`, not Node `ws`. |
+| `prisma` (`@prisma/config` -> `deepmerge-ts <8.0.0`, `effect <=3.22.0`) | `GHSA-ggr8-5vv4-36mx` (stack exhaustion) and `GHSA-7589-6fvf-x4pw` (ReDoS), fixed only in breaking `prisma@7.10.1` | Build/CLI/migration tooling (`prisma.config.ts`) only; not exposed to untrusted user requests at runtime. Pinned on `prisma@^6.19.3`; requires mentor/Phase-2 approval for `prisma@7+` major upgrade. |
+| `socket.io-client` (`ws`) | Transitive `ws` advisory (`GHSA-37g9-w4hg-h9qr`) in frontend/dev tooling | Kept on `4.8.4` matching server until upstream `engine.io-client` updates `ws`. Browser clients use native browser `WebSocket`, not Node `ws`. |
 | `react-router` / `react-router-dom` | Advisories (`<=7.18.2`) primarily targeting SSR/framework loaders | DeskOps uses client-side SPA `BrowserRouter` only (no SSR hydration or `redirect()` loaders) with static `<Route>` paths. |
-| `zod` (frontend `<4.6.6`) | Memory exhaustion on oversized constrained collections | Backend API enforces `zod@4.6.7` server-side; frontend only validates bounded user forms before submission. |
+| `zod` (frontend `<4.6.6`) | Memory exhaustion on oversized constrained collections | Backend API enforces `zod@^4.6.7` server-side; frontend only validates bounded user forms before submission. |
 | `vitest`, `vite`, `esbuild`, `tinypool` (frontend devDeps) | Dev/test runner advisories fixed in `vitest@5.1.2` | Dev/CI-only tooling; excluded from compiled `frontend/dist` production static assets. |
