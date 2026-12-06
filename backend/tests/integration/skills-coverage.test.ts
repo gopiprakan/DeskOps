@@ -100,6 +100,13 @@ describe("PostgreSQL Technician Skills & Property Coverage Integration", () => {
     expect(profileRes.status).toBe(200);
     expect(profileRes.body.technician.skills.length).toBe(2);
     expect(profileRes.body.technician.propertyCoverages.length).toBe(2);
+
+    const profilePath = `/api/v1/technicians/${orgA.technician1.id}`;
+    for (const endpoint of [`${profilePath}/skills/${hvacSkillId}`, `${profilePath}/coverage/${secondPropertyAId}`]) {
+      await request(app).delete(endpoint).set("Authorization", `Bearer ${tech1AToken}`).expect(403);
+      await request(app).delete(endpoint).set("Authorization", `Bearer ${managerAToken}`).expect(200);
+      await request(app).delete(endpoint).set("Authorization", `Bearer ${managerAToken}`).expect(404);
+    }
   });
 
   it("enforces requiredSkillId on creation and skill + property coverage on assignment", async () => {
