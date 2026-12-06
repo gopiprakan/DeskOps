@@ -53,6 +53,7 @@ async function main() {
     assert.deepEqual(await applied(), migrations);
     const old = await db.ticketComment.findUniqueOrThrow({ where: { id: "legacy" } });
     assert.equal(old.body, "original comment"); assert.equal(old.authorId, "ar"); assert.equal(old.ticketId, "aticket"); assert.equal(old.organisationId, "a"); assert.equal(old.visibility, "PUBLIC"); assert.equal(old.createdAt.toISOString(), "2026-12-01T10:00:00.000Z"); assert.equal(old.temperatureReading, null);
+    assert.equal(old.isFollowUpCheck, false);
     const appModule = await import("../app.js");
     const app = ("default" in appModule.default ? appModule.default.default : appModule.default) as typeof import("../app.js").default;
     const { prisma } = await import("../config/prisma.js");
