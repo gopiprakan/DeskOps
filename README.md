@@ -18,7 +18,7 @@ Phase 1: Ticketing Core · LogicVeda Web Development Internship
 |---|---|
 | Frontend | React 18, TypeScript, Vite, Tailwind CSS, TanStack Query, React Router, Zod, Socket.io Client, Sentry React |
 | Backend | Node.js 22, TypeScript, Express, Zod, Swagger/OpenAPI (`/docs`, `/docs/openapi.json`) |
-| Data | PostgreSQL 16, Prisma ORM (10 applied migrations), Redis 7 |
+| Data | PostgreSQL 16, Prisma ORM (11 applied migrations), Redis 7 |
 | Jobs & Realtime | BullMQ (`attachments` worker + `attachments-dlq` dead-letter queue), Socket.io |
 | Storage | Private S3-compatible object storage (AWS S3 / Cloudflare R2 / Moto S3 for local CI) |
 | Delivery & Quality | Docker Compose, GitHub Actions, Render (`render.yaml`), Vitest, Supertest, Playwright, Pino JSON logs, Sentry |

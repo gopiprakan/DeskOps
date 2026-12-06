@@ -8,7 +8,7 @@ Do not commit real secrets, tokens, or database credentials to this directory. A
 
 `render.yaml` prepares five coordinated components for staging:
 
-1. **`deskops-staging-db` (`postgresql:16`)**: Managed PostgreSQL database with composite tenant constraints across 10 Prisma migrations.
+1. **`deskops-staging-db` (`postgresql:16`)**: Managed PostgreSQL database with composite tenant constraints across 11 Prisma migrations (see also [render.production.yaml](../render.production.yaml) for production blueprint).
 2. **`deskops-staging-redis` (`redis`)**: Managed Redis backing BullMQ queues (`attachments` and `attachments-dlq`).
 3. **`deskops-staging-api` (`node` web service)**: Express 5 REST + Socket.io server (`npm run start`) with readiness probe `/ready`.
 4. **`deskops-staging-worker` (`docker` background worker)**: `backend/Dockerfile.worker` running `node dist/workers/attachments.js` with `poppler-utils` (`pdftoppm`) installed for PDF thumbnail generation.
@@ -83,4 +83,4 @@ pg_dump "$STAGING_DATABASE_URL" -Fc -f "deskops-staging-predeploy-$(date +%Y%m%d
 npx prisma migrate deploy
 ```
 
-Note: This repository contains **10** forward Prisma migrations from `20261117173215_init` through `20261204192707_add_audit_logs`. If a pre-existing staging database reports historical comment-migration drift (e.g. a previously recorded conflicting migration name), reconcile `_prisma_migrations` against a verified backup before deploying.
+Note: This repository contains **11** forward Prisma migrations from `20261117173215_init` through `20261206152039_add_follow_up_temperature_check`. If a pre-existing staging database reports historical comment-migration drift (e.g. a previously recorded conflicting migration name), reconcile `_prisma_migrations` against a verified backup before deploying.

@@ -16,6 +16,7 @@
 - **FR-1.05 Email-to-Ticket:** Signed inbound webhook (`POST /api/v1/email/inbound` with `x-email-signature` HMAC-SHA256) and authenticated staff mock adapter (`POST /api/v1/email/mock`), deduplicated via `InboundEmailMessage` and threaded onto existing tickets using verified reply tokens (`[Ref: DESKOPS-<ticketId>-<hex>]`).
 - **FR-1.06 Real-Time Updates:** Authenticated Socket.io server pushing post-commit `ticket:created`, `ticket:assigned`, `ticket:status_updated`, `comment:created`, and `ticket:merged` updates strictly to authorized tenant, staff, user, public, and internal rooms.
 - **FR-1.07 Comments & Watchers:** `PUBLIC` and `INTERNAL` comment visibility isolation (never leaking `INTERNAL` comments to residents over HTTP or WebSockets) plus ticket watcher subscribe/unsubscribe endpoints.
+- **FR-1.08 Frostmere Temperature-Controlled Closure:** Temperature-controlled tickets require `temperatureZone` and `temperatureReading` on creation (`20261204120000_integrate_watchers_and_temperature`), and require a staff-submitted follow-up comment (`isFollowUpCheck: true` with non-null `temperatureReading`, `20261206152039_add_follow_up_temperature_check`) checked transactionally (`hasRequiredTemperatureCheck`) before closing via `PATCH /api/v1/tickets/:id/status` or `POST /api/v1/tickets/:id/merge` (`temperature-closure.ts`).
 - **CR-1 Duplicate Ticket Merge:** Atomic merge transaction (`POST /api/v1/tickets/:id/merge`) closing duplicates (`mergedIntoTicketId`, DB triggers guarding closed duplicates from new writes), transferring comments, deduplicating watchers, recording events/audit logs, and triggering Socket.io eviction/broadcasts.
 
 ### Non-Functional Requirements
@@ -40,14 +41,14 @@ Detailed analysis in [cr-1-impact-estimate.md](cr-1-impact-estimate.md) & [cr-1-
 
 The [December 6 Lighthouse report](lighthouse-phase1.md) records desktop scores and timing metrics from the built preview. All four routes achieved 100 performance. Ticket-list accessibility was 96 and the other three pages scored 100.
 
-### Earlier verification results
+### Verified Backend & Release Verification Results (`0f8fe6c`)
 
-The [submission checklist](submission-checklist.md) records the December 6 candidate results, including two failing Frostmere cases.
+The [submission checklist](submission-checklist.md) records the verified December 6 release candidate results across all 11 Prisma migrations (`database: up`):
 
-- **Backend Unit Tests + Coverage:** 19 test files, **172/172 passed** (`68.53%` statements, `72.41%` lines across all non-script/non-worker files; route & service suites heavily covered alongside PostgreSQL integration suites).
-- **Backend PostgreSQL + Live S3 + Redis + Poppler Integration Tests:** 15 test files, **44/44 passed, 0 skipped** (including tenant isolation, 20-way concurrent assignment, CR-1 rollback, email webhook, Socket.io room visibility, PNG/JPEG/PDF live thumbnails, spoofed MIME rejection, worker retries + DLQ replay recovery, worker crash recovery, and >100-ticket DB metrics).
-- **Frontend Build & Unit Tests:** `tsc -b && vite build` passed; 7 test files, **18/18 passed** (permissions, single-flight + cross-tab refresh/logout sync, Ticket UI, Admin/Tech UI, SearchableSelect & metrics UI).
-- **Playwright E2E Suite:** Passed end-to-end against compiled backend + Vite preview + live S3 + attachment worker (full multi-role lifecycle, searchable dropdowns, live attachment PNG upload/thumbnail/download, cross-tenant `404` isolation, role restrictions, Socket.io live updates, CR-1 merge, Admin console).
+- **Backend Build & Unit Tests + Coverage:** `tsc` passed cleanly; **19/19 test files, 175/175 passed** (**68.60% Statements / 72.44% Lines** overall; **73.95% Statements / 79.24% Lines** across `src/services/**`; **100%** on `temperature-closure.ts`).
+- **Backend PostgreSQL + Live S3 + Redis + Poppler Integration Tests:** **16/16 test files, 49/49 passed, 0 skipped** — including all 5 Frostmere closure cases in `frostmere-closure.test.ts` (`0` °C follow-up closure, ordinary closure, missing follow-up rejection, resident follow-up `403`, and CR-1 controlled duplicate merge guard), tenant isolation, 20-way concurrent assignment, CR-1 rollback, email webhook, Socket.io visibility, PNG/JPEG/PDF live thumbnails, spoofed MIME `422`, worker retries + DLQ replay, worker crash recovery, and `>100`-ticket DB metrics.
+- **Live Backend Endpoints Probed (`0f8fe6c`):** `/health`, `/ready`, `/api/v1/health`, `/api/v1/ready`, `/docs/openapi.json`, and `/docs/` all returned HTTP `200`.
+- **Frontend Build, Unit Tests & Playwright E2E (recorded at `7220212` and verified with FR-1.08 follow-up UI check on `0f8fe6c`):** `tsc -b && vite build` passed; 7 test files, **18/18 passed**; Playwright E2E passed end-to-end.
 - **Lighthouse (Built Preview):**
   - `/login`: Perf `96`, A11y `100`, Best Practices `100`, SEO `100`
   - `/dashboard`: Perf `100`, A11y `100`, Best Practices `100`, SEO `100`
@@ -56,8 +57,9 @@ The [submission checklist](submission-checklist.md) records the December 6 candi
 
 ---
 
-## 4. Known Issues & Items Pending Mentor Confirmation
+## 4. Remaining Deployment & Submission Blockers
 
-1. **FR-1.08 closure.** The status and duplicate-merge endpoints both return 200 without a follow-up temperature comment on the ticket being closed. The December 6 release checks cover both paths. The module owner must enforce the rule in each transaction before release.
-2. **Provisional Reopen Window Policy:** Implemented with `TICKET_REOPEN_WINDOW_HOURS=72` permitting `RESOLVED → IN_PROGRESS` for `ADMIN`, `MANAGER`, and creator `RESIDENT` (pending final mentor confirmation).
-3. **Deferred Dependency Major Upgrades:** `npm audit` flags major/transitive advisories (`prisma@7`, `sharp@0.35.6`, `react-router@7`, frontend `vitest@5`, `zod@4`). Mitigations are documented in [runbook.md](runbook.md); breaking upgrades were deferred per safe dependency policy.
+1. **PR Review, Main Merge & Release Tag (`v1.0.0`):** Obtain teammate approval to merge `integration/phase1-release-verification` into `main` (and enable branch protection on `main`), then verify version-tag CI on `v1.0.0`.
+2. **External Render Staging & Production Deployment (Keyur):** Provision S3/R2 bucket CORS + credentials, managed Redis/PostgreSQL, `CORS_ORIGIN`, `VITE_API_BASE_URL`, `SENTRY_DSN`, run non-destructive `npx prisma migrate status` + backup + `npx prisma migrate deploy`, and capture live deployment smoke evidence across all four roles.
+3. **Mentor Confirmations & Submission Deliverables:** Confirm provisional `TICKET_REOPEN_WINDOW_HOURS=72`, final role closure matrix, ADRs `0001–0005`, and upload LogicVeda portal URLs, role credentials, demo/feedback videos, and individual contribution statements before **December 7, 2026 (11:59 p.m. IST)**.
+4. **Deferred Dependency Major Upgrades:** `npm audit` flags major/transitive advisories (`prisma@7`, `sharp@0.35.6`, `react-router@7`, frontend `vitest@5`, `zod@4`). Mitigations are documented in [runbook.md](runbook.md); breaking upgrades were deferred per safe dependency policy.

@@ -194,7 +194,7 @@ Access will be enforced by backend authorization checks, not only by hiding fron
 | FR-1.05 Email-to-ticket | Inbound email webhook or compatible mock endpoint |
 | FR-1.06 Real-time updates | Socket.io |
 | FR-1.07 Comments | Internal and public comment visibility |
-| FR-1.08 Client-specific rule | Temperature-controlled tickets require a zone and initial reading. Before closure, a follow-up comment on that ticket must have a temperature value. Both status and duplicate-merge transactions need enforcement. |
+| FR-1.08 Client-specific rule | Temperature-controlled tickets require a zone and initial reading. Before closure (`RESOLVED -> CLOSED`) or closing a duplicate via CR-1 merge, a staff `isFollowUpCheck: true` comment with a non-null `temperatureReading` on that ticket is enforced atomically inside `PATCH /api/v1/tickets/:id/status` and `POST /api/v1/tickets/:id/merge` (`temperature-closure.ts`). |
 
 ## 11. Non-Functional Requirements
 
@@ -246,7 +246,7 @@ Environment variables will be managed outside the repository. An `.env.example` 
 | Individual or team assignment | confirmation success |
 | Assigned product module | confirm |
 | GitHub repository | https://github.com/gopiprakan/DeskOps.git |
-| Client-specific rule (FR-1.08) | Frostmere rule documented above. Two negative acceptance tests fail on the release candidate. |
+| Client-specific rule (FR-1.08) | Implemented and verified across unit (`ticket.routes.test.ts`), PostgreSQL integration (`frostmere-closure.test.ts`, 5/5 passed), and Playwright E2E tests. Deployed environment verification pending Keyur's Render deployment. |
 | Final database relationships | To be reviewed |
 | External email provider | Mock endpoint available as fallback |
 
@@ -466,7 +466,7 @@ The product title includes an SLA engine and the business context discusses agre
 
 ### 18.13 Decisions still requiring confirmation
 
-- Verify Frostmere FR-1.08 against the deployed API in LogicVeda after the owner fixes both closure paths.
+- Verify Frostmere FR-1.08 on the deployed staging and production APIs once Keyur deploys the merged `main` release.
 - Whether the solo intern owns all product modules or a defined subset.
 - Mentor-confirmed backend framework choice (Express or NestJS).
 - Final role names, permissions and transition edges.
