@@ -369,6 +369,7 @@ test.describe("DeskOps Phase 1 End-to-End Journeys", () => {
       ).toBeVisible();
 
       await managerPage.getByLabel("Add Comment").fill("Follow-up check in Cold Bay 01");
+      await managerPage.getByLabel("Follow-up temperature check").check();
       await managerPage.getByLabel("Optional temperature reading").fill("-18.5");
       await managerPage.getByRole("button", { name: /post comment/i }).click();
       await expect(managerPage.getByText("Follow-up check in Cold Bay 01", { exact: true })).toBeVisible();

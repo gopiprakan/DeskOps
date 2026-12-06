@@ -121,6 +121,7 @@ export interface TicketCommentItem {
   body: string;
   visibility: CommentVisibility;
   temperatureReading: string | number | null;
+  isFollowUpCheck?: boolean;
   createdAt: string;
   author: { id: string; name: string; role: UserRole };
 }

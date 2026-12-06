@@ -30,13 +30,14 @@ const commentSchema = z.object({
     ),
 });
 
-export function CommentsSection({ ticketId }: { ticketId: string }) {
+export function CommentsSection({ ticketId, isTemperatureControlled = false }: { ticketId: string; isTemperatureControlled?: boolean }) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const allowInternal = user ? canPostInternalComment(user.role) : false;
 
   const [body, setBody] = useState("");
   const [visibility, setVisibility] = useState<CommentVisibility>("PUBLIC");
+  const [isFollowUpCheck, setIsFollowUpCheck] = useState(false);
   const [temperatureReading, setTemperatureReading] = useState("");
   const [validationError, setValidationError] = useState<string | null>(null);
 
@@ -51,6 +52,7 @@ export function CommentsSection({ ticketId }: { ticketId: string }) {
       body: string;
       visibility: CommentVisibility;
       temperatureReading?: number;
+      isFollowUpCheck?: boolean;
     }) =>
       apiRequest(`/api/v1/tickets/${ticketId}/comments`, {
         method: "POST",
@@ -60,6 +62,7 @@ export function CommentsSection({ ticketId }: { ticketId: string }) {
     onSuccess: (_data, variables) => {
       setBody((prev) => (prev.trim() === variables.body ? "" : prev));
       setTemperatureReading("");
+      setIsFollowUpCheck(false);
       setVisibility("PUBLIC");
       setValidationError(null);
       void queryClient.invalidateQueries({ queryKey: ["ticket-comments", ticketId] });
@@ -83,10 +86,15 @@ export function CommentsSection({ ticketId }: { ticketId: string }) {
       return;
     }
 
+    if (isFollowUpCheck && !parsed.data.temperatureReading) {
+      setValidationError("Enter a temperature reading for the follow-up check.");
+      return;
+    }
     setValidationError(null);
     addMutation.mutate({
       body: parsed.data.body,
       visibility: parsed.data.visibility,
+      ...(isFollowUpCheck && { isFollowUpCheck: true }),
       ...(parsed.data.temperatureReading
         ? { temperatureReading: Number(parsed.data.temperatureReading) }
         : {}),
@@ -161,7 +169,7 @@ export function CommentsSection({ ticketId }: { ticketId: string }) {
                 <p className="mt-2 whitespace-pre-wrap text-slate-800">{c.body}</p>
                 {c.temperatureReading !== null && c.temperatureReading !== undefined && (
                   <p className="mt-1.5 font-mono text-xs text-indigo-800">
-                    Recorded temperature: {c.temperatureReading} °C
+                    {c.isFollowUpCheck ? "Follow-up temperature" : "Recorded temperature"}: {c.temperatureReading} °C
                   </p>
                 )}
               </li>
@@ -222,6 +230,13 @@ export function CommentsSection({ ticketId }: { ticketId: string }) {
               </div>
             )}
 
+            {isTemperatureControlled && allowInternal && (
+              <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700">
+                <input type="checkbox" checked={isFollowUpCheck}
+                  onChange={(event) => setIsFollowUpCheck(event.target.checked)} />
+                Follow-up temperature check
+              </label>
+            )}
             <input
               type="number"
               step="0.01"

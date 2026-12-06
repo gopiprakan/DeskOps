@@ -306,7 +306,7 @@ export const openApiSpec = {
             },
           },
         },
-        responses: { "200": { description: "Status updated" }, "400": { description: "Invalid transition or expired reopen window" } },
+        responses: { "200": { description: "Status updated" }, "400": { description: "Invalid transition, expired reopen window, or missing staff follow-up temperature check" } },
       },
     },
     "/api/v1/tickets/{id}/merge": {
@@ -333,7 +333,7 @@ export const openApiSpec = {
             },
           },
         },
-        responses: { "200": { description: "Tickets merged" }, "409": { description: "Duplicate already merged/closed or idempotency conflict" } },
+        responses: { "200": { description: "Tickets merged" }, "400": { description: "Invalid merge or missing staff follow-up on the controlled duplicate" }, "409": { description: "Duplicate already merged/closed or idempotency conflict" } },
       },
     },
     "/api/v1/tickets/{id}/comments": {
@@ -362,6 +362,7 @@ export const openApiSpec = {
                 properties: {
                   body: { type: "string", maxLength: 5000 },
                   visibility: { $ref: "#/components/schemas/CommentVisibility" },
+                  isFollowUpCheck: { type: "boolean", default: false, description: "Staff may mark a follow-up check when temperatureReading is supplied." },
                   temperatureReading: { type: "number", minimum: -9999.99, maximum: 9999.99 },
                 },
               },
@@ -539,6 +540,7 @@ export const openApiSpec = {
                   requiredSkillId: { type: "string" },
                   priority: { $ref: "#/components/schemas/TicketPriority" },
                   visibility: { $ref: "#/components/schemas/CommentVisibility" },
+                  isFollowUpCheck: { type: "boolean", default: false, description: "Staff may mark a follow-up check when temperatureReading is supplied." },
                 },
               },
             },

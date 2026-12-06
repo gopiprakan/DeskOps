@@ -343,7 +343,7 @@ export function TicketDetailPage() {
             </section>
           )}
 
-          <CommentsSection ticketId={ticket.id} />
+          <CommentsSection key={ticket.id} ticketId={ticket.id} isTemperatureControlled={ticket.isTemperatureControlled} />
 
           <AttachmentsSection
             ticketId={ticket.id}

@@ -630,7 +630,7 @@
             "description": "Status updated"
           },
           "400": {
-            "description": "Invalid transition or expired reopen window"
+            "description": "Invalid transition, expired reopen window, or missing staff follow-up temperature check"
           }
         }
       }
@@ -683,6 +683,9 @@
         "responses": {
           "200": {
             "description": "Tickets merged"
+          },
+          "400": {
+            "description": "Invalid merge or missing staff follow-up on the controlled duplicate"
           },
           "409": {
             "description": "Duplicate already merged/closed or idempotency conflict"
@@ -756,6 +759,11 @@
                   },
                   "visibility": {
                     "$ref": "#/components/schemas/CommentVisibility"
+                  },
+                  "isFollowUpCheck": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Staff may mark a follow-up check when temperatureReading is supplied."
                   },
                   "temperatureReading": {
                     "type": "number",
@@ -1257,6 +1265,11 @@
                   },
                   "visibility": {
                     "$ref": "#/components/schemas/CommentVisibility"
+                  },
+                  "isFollowUpCheck": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Staff may mark a follow-up check when temperatureReading is supplied."
                   }
                 }
               }
