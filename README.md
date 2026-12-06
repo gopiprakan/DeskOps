@@ -9,7 +9,7 @@ Phase 1: Ticketing Core · LogicVeda Web Development Internship
 - **Phase:** 1 — Ticketing Core (Release Candidate `v1.0.0`)
 - **Backend API & Worker:** Implemented and verified (Express 5 + TypeScript + Prisma + PostgreSQL + Redis/BullMQ + Socket.io + S3 presigned uploads)
 - **Frontend Web App:** Implemented and verified (React 18 + TypeScript + Vite + Tailwind CSS + TanStack Query + Zod + Socket.io Client)
-- **Client-Specific Rule (FR-1.08):** Provisional temperature zone/initial reading capture implemented; exact temperature-controlled ticket closure rule **remains pending mentor confirmation** and is intentionally not fabricated.
+- **Frostmere (FR-1.08)** requires a zone and an initial reading, then a comment with a follow-up temperature before closure. Normal closure and duplicate merge currently accept missing follow-ups. See the [release verification checklist](docs/submission-checklist.md).
 - **Change Request CR-1:** Atomic duplicate ticket merge implemented; impact estimate recorded in [docs/cr-1-impact-estimate.md](docs/cr-1-impact-estimate.md).
 
 ## Technology Stack

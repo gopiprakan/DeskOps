@@ -6,7 +6,7 @@
 **Version:** 0.2 – Draft for mentor review  
 **Prepared by:** [Gopiprakan]  
 **Date:** 14 November 2026  
-**Status:** Pending mentor review and approval; module ownership and FR-1.08 are unconfirmed
+**Status:** Pending mentor review and approval; see the submission checklist for outstanding ownership and Frostmere verification
 
 ---
 
@@ -194,7 +194,7 @@ Access will be enforced by backend authorization checks, not only by hiding fron
 | FR-1.05 Email-to-ticket | Inbound email webhook or compatible mock endpoint |
 | FR-1.06 Real-time updates | Socket.io |
 | FR-1.07 Comments | Internal and public comment visibility |
-| FR-1.08 Client-specific rule | Provisional temperature zone and initial reading validation; optional comment readings; exact client rule pending mentor confirmation |
+| FR-1.08 Client-specific rule | Temperature-controlled tickets require a zone and initial reading. Before closure, a follow-up comment on that ticket must have a temperature value. Both status and duplicate-merge transactions need enforcement. |
 
 ## 11. Non-Functional Requirements
 
@@ -246,7 +246,7 @@ Environment variables will be managed outside the repository. An `.env.example` 
 | Individual or team assignment | confirmation success |
 | Assigned product module | confirm |
 | GitHub repository | https://github.com/gopiprakan/DeskOps.git |
-| Client-specific rule (FR-1.08) | provisional; exact Frostmere rule unconfirmed |
+| Client-specific rule (FR-1.08) | Frostmere rule documented above. Two negative acceptance tests fail on the release candidate. |
 | Final database relationships | To be reviewed |
 | External email provider | Mock endpoint available as fallback |
 
@@ -466,7 +466,7 @@ The product title includes an SLA engine and the business context discusses agre
 
 ### 18.13 Decisions still requiring confirmation
 
-- Assigned client and the exact FR-1.08 rule from the LogicVeda Team Workspace.
+- Verify Frostmere FR-1.08 against the deployed API in LogicVeda after the owner fixes both closure paths.
 - Whether the solo intern owns all product modules or a defined subset.
 - Mentor-confirmed backend framework choice (Express or NestJS).
 - Final role names, permissions and transition edges.

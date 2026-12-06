@@ -15,7 +15,7 @@
 
 ## 2. Open Blockers Requiring Confirmation Before Production Release
 
-1. **FR-1.08 Client-Specific Closure Rule:** Provisional fields (`isTemperatureControlled`, `temperatureZone`, `temperatureReading`) and optional comment temperature readings are implemented and validated, **but the exact temperature-controlled ticket closure rule requires mentor confirmation**. Do not ship production SLA/closure guarantees until confirmed and tested.
+1. **FR-1.08 closure.** The team documented the follow-up comment requirement. Both ways to close a controlled ticket currently accept a missing reading. The [release checklist](submission-checklist.md) links the regression tests and verification results.
 2. **Provisional Reopen Policy (`TICKET_REOPEN_WINDOW_HOURS=72`):** Currently allows `RESOLVED -> IN_PROGRESS` for `ADMIN`, `MANAGER`, and creator `RESIDENT` within 72 hours (with `TECHNICIAN` denied); pending mentor sign-off alongside ADRs in [docs/adr/README.md](adr/README.md).
 3. **Render Hosting Plan Limits (`render.yaml`):**
    - `deskops-staging-worker` uses `runtime: docker` ([backend/Dockerfile.worker](../backend/Dockerfile.worker), including `poppler-utils` for PDF thumbnails) and requires at least Render `starter` plan because Render does not offer free background workers.

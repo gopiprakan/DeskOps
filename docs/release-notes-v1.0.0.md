@@ -1,7 +1,7 @@
 # DeskOps Phase 1 Release Notes — `v1.0.0` (Release Candidate)
 
 **Release Date:** December 2026  
-**Branch:** `feat/phase1-final-hardening`  
+**Branch:** `integration/phase1-release-verification`
 **Scope:** DeskOps Phase 1 — Ticketing Core
 
 ---
@@ -36,7 +36,13 @@ Detailed analysis in [cr-1-impact-estimate.md](cr-1-impact-estimate.md) & [cr-1-
 
 ---
 
-## 3. Verification Summary
+## 3. Verification
+
+The [December 6 Lighthouse report](lighthouse-phase1.md) records desktop scores and timing metrics from the built preview. All four routes achieved 100 performance. Ticket-list accessibility was 96 and the other three pages scored 100.
+
+### Earlier verification results
+
+The [submission checklist](submission-checklist.md) records the December 6 candidate results, including two failing Frostmere cases.
 
 - **Backend Unit Tests + Coverage:** 19 test files, **172/172 passed** (`68.53%` statements, `72.41%` lines across all non-script/non-worker files; route & service suites heavily covered alongside PostgreSQL integration suites).
 - **Backend PostgreSQL + Live S3 + Redis + Poppler Integration Tests:** 15 test files, **44/44 passed, 0 skipped** (including tenant isolation, 20-way concurrent assignment, CR-1 rollback, email webhook, Socket.io room visibility, PNG/JPEG/PDF live thumbnails, spoofed MIME rejection, worker retries + DLQ replay recovery, worker crash recovery, and >100-ticket DB metrics).
@@ -52,6 +58,6 @@ Detailed analysis in [cr-1-impact-estimate.md](cr-1-impact-estimate.md) & [cr-1-
 
 ## 4. Known Issues & Items Pending Mentor Confirmation
 
-1. **FR-1.08 Client-Specific Rule (Temperature-Controlled Ticket Closure):** Provisional fields (`isTemperatureControlled`, `temperatureZone`, `temperatureReading`) and optional comment temperature readings are implemented and validated. The exact client-specific closure validation threshold/policy remains **pending mentor confirmation** and has intentionally not been guessed or hardcoded.
+1. **FR-1.08 closure.** The status and duplicate-merge endpoints both return 200 without a follow-up temperature comment on the ticket being closed. The December 6 release checks cover both paths. The module owner must enforce the rule in each transaction before release.
 2. **Provisional Reopen Window Policy:** Implemented with `TICKET_REOPEN_WINDOW_HOURS=72` permitting `RESOLVED → IN_PROGRESS` for `ADMIN`, `MANAGER`, and creator `RESIDENT` (pending final mentor confirmation).
 3. **Deferred Dependency Major Upgrades:** `npm audit` flags major/transitive advisories (`prisma@7`, `sharp@0.35.6`, `react-router@7`, frontend `vitest@5`, `zod@4`). Mitigations are documented in [runbook.md](runbook.md); breaking upgrades were deferred per safe dependency policy.
