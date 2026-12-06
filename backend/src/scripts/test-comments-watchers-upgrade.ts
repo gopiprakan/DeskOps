@@ -16,7 +16,7 @@ async function main() {
   process.env.JWT_ACCESS_SECRET = "upgrade-ci-test-only-secret";
   const temp = mkdtempSync(join(tmpdir(), "deskops-upgrade-"));
   const db = new PrismaClient();
-  const migrations = ["20261117173215_init", "20261202170335_add_ticket_comments", "20261204120000_integrate_watchers_and_temperature", "20261204130000_add_technician_skills_and_coverage", "20261204140000_add_ticket_merge", "20261204150000_add_attachments", "20261204181907_add_inbound_email_messages", "20261204190345_add_idempotency_records", "20261204191741_add_refresh_tokens", "20261204192707_add_audit_logs"];
+  const migrations = ["20261117173215_init", "20261202170335_add_ticket_comments", "20261204120000_integrate_watchers_and_temperature", "20261204130000_add_technician_skills_and_coverage", "20261204140000_add_ticket_merge", "20261204150000_add_attachments", "20261204181907_add_inbound_email_messages", "20261204190345_add_idempotency_records", "20261204191741_add_refresh_tokens", "20261204192707_add_audit_logs", "20261206152039_add_follow_up_temperature_check"];
   const deploy = () => execFileSync(resolve("node_modules/.bin/prisma"), ["migrate", "deploy", "--schema", join(temp,"schema.prisma")], {cwd:temp,stdio:"inherit", env:process.env});
   const applied = async () => (await db.$queryRaw<{migration_name:string}[]>`SELECT migration_name FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`).map(x=>x.migration_name);
   try {
@@ -41,6 +41,7 @@ async function main() {
     assert.deepEqual(await applied(), migrations);
     const old = await db.ticketComment.findUniqueOrThrow({where:{id:"legacy"}});
     assert.equal(old.body,"original comment"); assert.equal(old.authorId,"ar"); assert.equal(old.ticketId,"aticket"); assert.equal(old.organisationId,"a"); assert.equal(old.visibility,"PUBLIC"); assert.equal(old.createdAt.toISOString(),"2026-12-01T10:00:00.000Z"); assert.equal(old.temperatureReading,null);
+    assert.equal(old.isFollowUpCheck, false);
     const appModule = await import("../app.js");
     const app = ("default" in appModule.default ? appModule.default.default : appModule.default) as typeof import("../app.js").default;
     const {prisma} = await import("../config/prisma.js");

@@ -43,10 +43,10 @@ describe("FR-1.08 Frostmere closure", () => {
     return ticket.id;
   }
 
-  function comment(id: string, temperatureReading?: number) {
+  function comment(id: string, temperatureReading?: number, isFollowUpCheck = false) {
     return request(app).post(`/api/v1/tickets/${id}/comments`)
       .set("Authorization", authorization)
-      .send({ body: "Follow-up inspection", temperatureReading })
+      .send({ body: "Follow-up inspection", temperatureReading, isFollowUpCheck })
       .expect(201);
   }
 
@@ -58,18 +58,30 @@ describe("FR-1.08 Frostmere closure", () => {
   it("rejects closure with only an initial reading, a plain comment and a different ticket's follow-up", async () => {
     const id = await resolvedTicket(true);
     await comment(id);
-    await comment(await resolvedTicket(true), -17);
+    await comment(id, -16);
+    await comment(await resolvedTicket(true), -17, true);
     const result = await close(id);
-    expect([400, 409, 422]).toContain(result.status);
+    expect(result.status).toBe(400);
     expect(await prisma.ticket.findUniqueOrThrow({ where: { id } })).toMatchObject({
       status: "RESOLVED", closedAt: null,
     });
     expect(await prisma.ticketEvent.count({ where: { ticketId: id, toStatus: "CLOSED" } })).toBe(0);
   });
 
+  it("requires staff and a reading to mark a comment as a follow-up check", async () => {
+    const id = await resolvedTicket(true);
+    const path = `/api/v1/tickets/${id}/comments`;
+    const resident = await loginAndGetToken(app, org.organisationId, org.resident1);
+    await request(app).post(path).set("Authorization", "Bearer " + resident)
+      .send({ body: "Resident observation", temperatureReading: -18, isFollowUpCheck: true }).expect(403);
+    await request(app).post(path).set("Authorization", authorization)
+      .send({ body: "Missing reading", isFollowUpCheck: true }).expect(400);
+    expect(await prisma.ticketComment.count({ where: { ticketId: id } })).toBe(0);
+  });
+
   it("accepts a recorded zero-degree follow-up", async () => {
     const id = await resolvedTicket(true);
-    await comment(id, 0);
+    await comment(id, 0, true);
     await close(id).expect(200);
     expect(await prisma.ticketEvent.count({ where: { ticketId: id, toStatus: "CLOSED" } })).toBe(1);
   });
@@ -81,15 +93,15 @@ describe("FR-1.08 Frostmere closure", () => {
   it("keeps a controlled duplicate open until its own reading is recorded", async () => {
     const target = await resolvedTicket(false);
     const duplicate = await resolvedTicket(true);
-    await comment(target, 1);
+    await comment(target, 1, true);
     const merge = () => request(app).post(`/api/v1/tickets/${target}/merge`)
       .set("Authorization", authorization).send({ duplicateTicketId: duplicate });
     const first = await merge();
-    expect([400, 409, 422]).toContain(first.status);
+    expect(first.status).toBe(400);
     expect(await prisma.ticket.findUniqueOrThrow({ where: { id: duplicate } })).toMatchObject({
       status: "RESOLVED", mergedIntoTicketId: null,
     });
-    await comment(duplicate, -18.5);
+    await comment(duplicate, -18.5, true);
     await merge().expect(200);
     expect(await prisma.ticket.findUniqueOrThrow({ where: { id: duplicate } })).toMatchObject({
       status: "CLOSED", mergedIntoTicketId: target,

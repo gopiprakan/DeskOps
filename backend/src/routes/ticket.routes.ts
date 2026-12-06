@@ -1,3 +1,4 @@
+import { hasRequiredTemperatureCheck, temperatureCheckRequired } from "../services/temperature-closure";
 
 import { Router, Request, Response } from "express";
 import { Prisma, TicketPriority, TicketStatus, UserRole } from "@prisma/client";
@@ -955,25 +956,8 @@ router.patch(
             };
           }
         }
-        // Require a follow-up temperature check before closing
-        // a temperature-controlled ticket.
-        if (
-          nextStatus === TicketStatus.CLOSED &&
-          ticket.isTemperatureControlled
-        ) {
-          const followUpCheck = await tx.ticketComment.findFirst({
-            where: {
-              organisationId: auth.organisationId,
-              ticketId: ticket.id,
-              isFollowUpCheck: true,
-              temperatureReading: { not: null },
-            },
-            select: { id: true },
-          });
-
-          if (!followUpCheck) {
-            return { type: "TEMPERATURE_CHECK_REQUIRED" as const };
-          }
+        if (nextStatus === TicketStatus.CLOSED && !(await hasRequiredTemperatureCheck(tx, ticket))) {
+          return { type: "TEMPERATURE_CHECK_REQUIRED" as const };
         }
 
         const updateData: {
@@ -1037,8 +1021,7 @@ router.patch(
       }
       if (result.type === "TEMPERATURE_CHECK_REQUIRED") {
         res.status(400).json({
-          message:
-            "A follow-up temperature check with a temperature reading is required before closing this ticket",
+          message: temperatureCheckRequired,
         });
         return;
       }
