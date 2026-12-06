@@ -57,8 +57,8 @@ export function CommentsSection({ ticketId }: { ticketId: string }) {
         idempotencyKey: crypto.randomUUID(),
         body: payload,
       }),
-    onSuccess: () => {
-      setBody("");
+    onSuccess: (_data, variables) => {
+      setBody((prev) => (prev.trim() === variables.body ? "" : prev));
       setTemperatureReading("");
       setVisibility("PUBLIC");
       setValidationError(null);

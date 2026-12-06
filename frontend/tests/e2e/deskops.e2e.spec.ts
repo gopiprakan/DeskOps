@@ -256,6 +256,7 @@ test.describe("DeskOps Phase 1 End-to-End Journeys", () => {
       await expect(
         managerPage.getByText("Confidential internal dispatch note")
       ).toBeVisible();
+      await expect(managerPage.getByLabel("Add Comment")).toHaveValue("");
 
       await managerPage
         .getByLabel("Add Comment")

@@ -269,14 +269,24 @@ jobs:
           }
           trap cleanup EXIT
 
+          READY=false
           for i in $(seq 1 40); do
             if curl -fsS http://127.0.0.1:4000/ready && curl -fsS http://localhost:4173/login > /dev/null; then
+              READY=true
               break
             fi
             sleep 2
           done
 
-          npx --prefix frontend playwright test
+          if [ "$READY" != "true" ]; then
+            echo "Services failed to become ready within timeout"
+            cat /tmp/backend.log || true
+            cat /tmp/worker.log || true
+            cat /tmp/frontend.log || true
+            exit 1
+          fi
+
+          npm --prefix frontend run test:e2e
 
       - name: Upload Playwright reports and screenshots
         if: always()

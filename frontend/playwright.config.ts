@@ -5,6 +5,8 @@ const useExternalServer = Boolean(process.env.E2E_EXTERNAL_SERVER);
 
 export default defineConfig({
   testDir: "./tests/e2e",
+  testMatch: ["**/*.e2e.spec.ts"],
+  testIgnore: ["**/src/**"],
   timeout: 60_000,
   expect: {
     timeout: 10_000,
