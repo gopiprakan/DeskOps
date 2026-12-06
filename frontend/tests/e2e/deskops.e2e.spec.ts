@@ -368,6 +368,11 @@ test.describe("DeskOps Phase 1 End-to-End Journeys", () => {
         managerPage.getByText(/Merged duplicate/i).first()
       ).toBeVisible();
 
+      await managerPage.getByLabel("Add Comment").fill("Follow-up check in Cold Bay 01");
+      await managerPage.getByLabel("Optional temperature reading").fill("-18.5");
+      await managerPage.getByRole("button", { name: /post comment/i }).click();
+      await expect(managerPage.getByText("Follow-up check in Cold Bay 01", { exact: true })).toBeVisible();
+
       await managerPage.getByRole("button", { name: /move to closed/i }).click();
       await expect(managerPage.getByText("CLOSED").first()).toBeVisible();
 
