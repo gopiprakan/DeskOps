@@ -14,6 +14,16 @@ This runbook documents deployment preflight, rollback, secret rotation, PostgreS
 5. **Attachment Worker** (`node dist/workers/attachments.js` with `poppler-utils` installed for PDF previews)
 6. **Frontend Static Site** (built Vite bundle from `frontend/dist`)
 
+### Production release on Render
+
+Use the separate [production Blueprint](../render.production.yaml) for the verified main-branch release. The existing [staging Blueprint](../render.yaml) remains the rehearsal environment. The production file defines a static site, a Node 22 API and a Docker thumbnail worker. Automatic redeployment is off. The two Starter services incur charges if provisioned. Confirm the hosting choice with the team before importing this file.
+
+1. Rehearse the release in staging. Record the reviewed commit, the three service deploy IDs and the URLs. Keep the verified database backup and previous deploy IDs for rollback.
+2. Configure a separate production PostgreSQL database, Redis instance supporting BullMQ, private bucket and Sentry projects. Supply the API's required secret values in Render. The worker inherits its database, queue and storage settings from the API. Set the static site's API origin and frontend Sentry DSN at build time. Set both API and bucket CORS to the exact frontend origin.
+3. Inspect the production migration history with the procedure below. A fresh API deployment runs the forward migrations before starting. Complete migrations before starting the worker. Deploy all three services at the same reviewed main commit.
+4. Check the API endpoints below, then run a labelled sample ticket through resident creation, technician work, manager closure and duplicate merge. For a controlled ticket, first attempt closure without a follow-up comment, then add the reading and retry. Confirm the failed attempt leaves the ticket open and adds no closure event.
+5. Record evidence from staging and production, including a PDF thumbnail, two-session update, worker recovery, Sentry event and a working login for each role. Share passwords through the submission portal or a private channel.
+
 ### Migration Preflight (Before Deploying New Code)
 Never run `prisma migrate reset` or destructive schema drops against staging or production.
 
@@ -33,7 +43,7 @@ If `npx prisma migrate status` reports drift or failed migrations:
 
 ### Post-Deploy Smoke Checks
 1. Process liveness: `GET /health` → HTTP `200` (`{ "status": "ok" }`)
-2. Database readiness: `GET /ready` → HTTP `200` (`{ "status": "ready", "database": "up" }`)
+2. Database readiness: `GET /ready` → HTTP `200` (`{ "status": "ready", "database": "connected" }`)
 3. OpenAPI spec availability: `GET /docs/openapi.json` → HTTP `200`
 4. Verify structured Pino JSON logs emit `requestId` without leaking secrets (`password`, `authorization`, `refreshToken` redacted).
 
