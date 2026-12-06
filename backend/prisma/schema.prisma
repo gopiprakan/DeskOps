@@ -274,6 +274,7 @@ model TicketComment {
   body           String
   visibility     CommentVisibility @default(PUBLIC)
   temperatureReading Decimal? @db.Decimal(6, 2)
+  isFollowUpCheck Boolean @default(false)
   createdAt      DateTime          @default(now())
 
   ticket        Ticket                  @relation(fields: [organisationId, ticketId], references: [organisationId, id])

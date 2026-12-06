@@ -5,8 +5,10 @@ import { TicketPriority, TicketStatus, UserRole } from "@prisma/client";
 
 const mocks = vi.hoisted(() => ({
   findFirst: vi.fn(),
+  commentFindFirst: vi.fn(),
   updateMany: vi.fn(),
   createEvent: vi.fn(),
+
   ticketEventFindMany: vi.fn(),
   ticketFindMany: vi.fn(),
   ticketCreate: vi.fn(),
@@ -72,6 +74,9 @@ vi.mock("../config/prisma", () => ({
       create: mocks.ticketCreate,
       updateMany: mocks.updateMany,
     },
+    ticketComment: {
+      findFirst: mocks.commentFindFirst,
+    },
     ticketEvent: {
       create: mocks.createEvent,
       findMany: mocks.ticketEventFindMany,
@@ -101,6 +106,9 @@ vi.mock("../config/prisma", () => ({
           findMany: mocks.ticketFindMany,
           create: mocks.ticketCreate,
           updateMany: mocks.updateMany,
+        },
+        ticketComment: {
+          findFirst: mocks.commentFindFirst,
         },
         ticketEvent: {
           create: mocks.createEvent,
@@ -775,6 +783,98 @@ describe("Role-Based Access Control (RBAC) & Organisation Isolation Tests", () =
       expect(res.status).toBe(200);
       expect(res.body.status).toBe("CLOSED");
     });
+
+
+    it("prevents closing a temperature-controlled ticket without a follow-up check", async () => {
+      mocks.currentAuth = {
+        userId: "mgr-1",
+        organisationId: "org-1",
+        role: "MANAGER",
+      };
+
+      mocks.findFirst.mockResolvedValue({
+        id: "t-1",
+        organisationId: "org-1",
+        status: TicketStatus.RESOLVED,
+        isTemperatureControlled: true,
+      });
+
+      mocks.commentFindFirst.mockResolvedValue(null);
+
+      const res = await request(app)
+        .patch("/api/v1/tickets/t-1/status")
+        .send({ status: "CLOSED" });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toContain("follow-up temperature check");
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("allows closing a temperature-controlled ticket when a follow-up check with a reading exists", async () => {
+      mocks.currentAuth = {
+        userId: "mgr-1",
+        organisationId: "org-1",
+        role: "MANAGER",
+      };
+
+      mocks.findFirst.mockResolvedValue({
+        id: "t-1",
+        organisationId: "org-1",
+        status: TicketStatus.RESOLVED,
+        isTemperatureControlled: true,
+      });
+
+      mocks.commentFindFirst.mockResolvedValue({
+        id: "comment-1",
+      });
+
+      mocks.updateMany.mockResolvedValue({ count: 1 });
+      mocks.createEvent.mockResolvedValue({});
+
+      const res = await request(app)
+        .patch("/api/v1/tickets/t-1/status")
+        .send({ status: "CLOSED" });
+
+      expect(res.status).toBe(200);
+      expect(res.body.status).toBe("CLOSED");
+
+      expect(mocks.commentFindFirst).toHaveBeenCalledWith({
+        where: {
+          organisationId: "org-1",
+          ticketId: "t-1",
+          isFollowUpCheck: true,
+          temperatureReading: { not: null },
+        },
+        select: { id: true },
+      });
+    });
+
+    it("allows closing an ordinary ticket without a temperature follow-up check", async () => {
+      mocks.currentAuth = {
+        userId: "mgr-1",
+        organisationId: "org-1",
+        role: "MANAGER",
+      };
+
+      mocks.findFirst.mockResolvedValue({
+        id: "t-1",
+        organisationId: "org-1",
+        status: TicketStatus.RESOLVED,
+        isTemperatureControlled: false,
+      });
+
+      mocks.updateMany.mockResolvedValue({ count: 1 });
+      mocks.createEvent.mockResolvedValue({});
+
+      const res = await request(app)
+        .patch("/api/v1/tickets/t-1/status")
+        .send({ status: "CLOSED" });
+
+      expect(res.status).toBe(200);
+      expect(res.body.status).toBe("CLOSED");
+      expect(mocks.commentFindFirst).not.toHaveBeenCalled();
+    });
+
 
     it("denies MANAGER from performing administrative override on work-status (ASSIGNED -> IN_PROGRESS) (403 Forbidden)", async () => {
       mocks.currentAuth = {
