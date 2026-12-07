@@ -301,3 +301,19 @@ export interface TicketMetricsResponse {
   message: string;
   metrics: TicketMetrics;
 }
+
+export interface ManagedUser {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  createdAt: string;
+}
+
+export interface ManagedUsersResponse {
+  message: string;
+  count: number;
+  adminCount: number;
+  maxAdmins: number;
+  users: ManagedUser[];
+}
