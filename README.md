@@ -4,13 +4,63 @@ Phase 1: Ticketing Core · LogicVeda Web Development Internship
 
 > Do not commit local `.env` files, real credentials, database dumps, or confidential programme documents.
 
+## Live Application
+
+| Service | URL |
+|---|---|
+| Frontend | `PASTE_FRONTEND_LIVE_URL_HERE` |
+| Backend API | `PASTE_BACKEND_LIVE_URL_HERE` |
+| API documentation | `PASTE_SWAGGER_LIVE_URL_HERE` |
+
+Deployment URLs and live smoke-test evidence are awaiting confirmation. Do not publish test passwords in this repository.
+
+## Overview
+
+DeskOps is a multi-tenant service desk application for managing property maintenance requests, technician assignments, ticket history and communication. Phase 1 delivers the ticketing core; broader SLA automation is outside this release's verified scope.
+
 ## Project Status
 
 - **Phase:** 1 — Ticketing Core (Release Candidate `v1.0.0`)
 - **Backend API & Worker:** Implemented and verified (Express 5 + TypeScript + Prisma + PostgreSQL + Redis/BullMQ + Socket.io + S3 presigned uploads)
 - **Frontend Web App:** Implemented and verified (React 18 + TypeScript + Vite + Tailwind CSS + TanStack Query + Zod + Socket.io Client)
-- **Frostmere (FR-1.08)** requires a zone and an initial reading, then a comment with a follow-up temperature before closure. Normal closure and duplicate merge currently accept missing follow-ups. See the [release verification checklist](docs/submission-checklist.md).
+- **Frostmere (FR-1.08)** requires a zone and an initial reading, then a comment with a follow-up temperature before closure. Normal closure and duplicate merge reject closure of temperature-controlled tickets without a qualifying staff follow-up reading. See the [release verification checklist](docs/submission-checklist.md).
 - **Change Request CR-1:** Atomic duplicate ticket merge implemented; impact estimate recorded in [docs/cr-1-impact-estimate.md](docs/cr-1-impact-estimate.md).
+
+## Core Features
+
+- Organisation-scoped data and four roles: ADMIN, MANAGER, TECHNICIAN and RESIDENT.
+- Ticket creation, triage, assignment, progress tracking, resolution, closure and configurable reopening.
+- Technician skill and property coverage validation, searchable lookups and dashboard metrics.
+- Transactional ticket event history, public/internal comments and watchers.
+- Private presigned attachments, MIME/size validation, asynchronous PNG/JPEG/PDF thumbnails, retries and dead-letter queue.
+- Signed inbound email and mock email adapter, reply threading and real-time Socket.io notifications.
+- Temperature-controlled closure validation and atomic duplicate-ticket merge.
+- JWT authentication, refresh rotation, tenant query scoping, audit logs and administrative queue controls.
+
+### Ticket lifecycle
+
+```mermaid
+flowchart LR
+  NEW --> TRIAGED --> ASSIGNED --> IN_PROGRESS
+  IN_PROGRESS --> ON_HOLD
+  ON_HOLD --> IN_PROGRESS
+  IN_PROGRESS --> RESOLVED --> CLOSED
+  RESOLVED -->|Policy-controlled reopen| IN_PROGRESS
+```
+
+## Architecture
+
+```mermaid
+flowchart TD
+  UI[React web application] --> API[Express REST API and Socket.io]
+  API --> DB[(PostgreSQL / Prisma)]
+  API --> Q[(Redis / BullMQ)]
+  API --> S3[Private S3-compatible storage]
+  UI -->|Presigned transfer| S3
+  Q --> W[Attachment worker]
+  W --> S3
+  W --> DB
+```
 
 ## Technology Stack
 
@@ -125,6 +175,36 @@ npm run build
 npm test
 npm run test:e2e
 ```
+
+## Verification Snapshot
+
+| Check | Recorded result |
+|---|---|
+| Backend unit tests | 178 / 178 passed |
+| Backend integration tests | 50 / 50 passed |
+| Frontend unit tests | 18 / 18 passed |
+| Playwright end-to-end | 1 passed |
+| Service-layer coverage | 73.95% statements; 79.24% lines |
+| Prisma migrations | 11 verified locally |
+| Main branch CI | Passed on merge commit `207cd84` |
+
+Local test counts are recorded release-candidate results; see the [release notes](docs/release-notes-v1.0.0.md) and [GitHub Actions](https://github.com/gopiprakan/DeskOps/actions) for evidence. Cloud deployment is not certified by these local results.
+
+## Deployment
+
+Render staging uses `render.yaml`; production uses `render.production.yaml`. Configure managed PostgreSQL, Redis, private S3-compatible storage, CORS, authentication secrets and observability through environment variables. Back up the database and check migration status before applying migrations. Verify health, readiness, role access, attachment processing and ticket closure after deployment.
+
+See the [deployment handover](docs/handover-keyur.md) and [operational runbook](docs/runbook.md).
+
+## Security and Known Limitations
+
+- Sharp parser advisories were patched; remaining Prisma and frontend dependency advisories are documented in the runbook and require risk review.
+- The provisional 72-hour reopen policy and final permission decisions require mentor confirmation.
+- Live deployment evidence and final version-tag verification remain to be confirmed.
+
+## Team Contributions
+
+Backend and final integration: Gopi Prakan ([@gopiprakan](https://github.com/gopiprakan)). Attachment and temperature-rule contributions: Anastazia ([@Annah501-y](https://github.com/Annah501-y)). Deployment coordination: Keyur ([@keyurmishra](https://github.com/keyurmishra)). See [pull requests](https://github.com/gopiprakan/DeskOps/pulls?q=is%3Apr) and the submission checklist for individual contribution evidence.
 
 ## Key Documentation Links
 
