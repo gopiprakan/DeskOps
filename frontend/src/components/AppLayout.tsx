@@ -11,6 +11,7 @@ import {
   Menu,
   X,
   Building2,
+  Users,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useRealtime } from "../context/RealtimeContext";
@@ -61,6 +62,12 @@ export function AppLayout() {
       label: "Skills & Coverage",
       icon: Wrench,
       visible: canViewSkillsAndCoverage(user.role),
+    },
+    {
+      to: "/admin/users",
+      label: "Users",
+      icon: Users,
+      visible: canAccessAdminConsole(user.role),
     },
     {
       to: "/admin/audit-logs",

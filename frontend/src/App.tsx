@@ -13,6 +13,7 @@ import { TicketDetailPage } from "./pages/TicketDetailPage";
 import { TechniciansPage } from "./pages/TechniciansPage";
 import { AdminAuditLogsPage } from "./pages/AdminAuditLogsPage";
 import { AdminQueuesPage } from "./pages/AdminQueuesPage";
+import { AdminUsersPage } from "./pages/AdminUsersPage";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -82,6 +83,14 @@ export function AppRoutes() {
           element={
             <RoleGuard allowedRoles={["ADMIN"]}>
               <AdminAuditLogsPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/admin/users"
+          element={
+            <RoleGuard allowedRoles={["ADMIN"]}>
+              <AdminUsersPage />
             </RoleGuard>
           }
         />
