@@ -6,11 +6,7 @@ Phase 1: Ticketing Core · LogicVeda Web Development Internship
 
 ## Live Application
 
-| Service | URL |
-|---|---|
-| Frontend | `PASTE_FRONTEND_LIVE_URL_HERE` |
-| Backend API | `PASTE_BACKEND_LIVE_URL_HERE` |
-| API documentation | `PASTE_SWAGGER_LIVE_URL_HERE` |
+Live link: https://deskops-web-u38l.onrender.com/
 
 Deployment URLs and live smoke-test evidence are awaiting confirmation. Do not publish test passwords in this repository.
 
